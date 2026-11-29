@@ -9,6 +9,9 @@ import {
   clampVolume,
   getGemPitchRatio,
   buildEventNotes,
+  computeSfxBusGain,
+  computeBgmBusGain,
+  resolveBgmToggleAction,
 } from './soundThemes';
 
 test('resolves all three Renaissance sound themes and falls back safely', () => {
@@ -157,4 +160,31 @@ test('builds ascending victoryTallyTick notes and grand victoryTallyComplete cho
     }
   }
 });
+
+test('computes independent audible BGM and SFX bus gains', () => {
+  assert.ok(computeBgmBusGain(0.52, true) > 1.0, 'default BGM bus gain should be clearly audible');
+  assert.equal(computeBgmBusGain(0.52, false), 0.0001, 'disabled BGM bus should be near-silent');
+  assert.equal(computeBgmBusGain(0, true), 0.0001, 'zero BGM volume should be near-silent');
+  assert.equal(computeSfxBusGain(0), 0, 'zero SFX volume silences SFX without affecting BGM');
+  assert.ok(computeSfxBusGain(0.78) > computeBgmBusGain(0.52, true), 'SFX remains slightly above BGM');
+});
+
+test('resolveBgmToggleAction unlocks autoplay-blocked BGM instead of turning it off', () => {
+  // Browser/iframe autoplay holds BGM before user gesture -> first click unlocks & keeps ON
+  assert.deepEqual(
+    resolveBgmToggleAction({ bgmEnabled: true, isBgmRunning: false }),
+    { nextEnabled: true, action: 'unlock' }
+  );
+  // Once actually playing, clicking toggles OFF
+  assert.deepEqual(
+    resolveBgmToggleAction({ bgmEnabled: true, isBgmRunning: true }),
+    { nextEnabled: false, action: 'disable' }
+  );
+  // When disabled, clicking enables & starts playback
+  assert.deepEqual(
+    resolveBgmToggleAction({ bgmEnabled: false, isBgmRunning: false }),
+    { nextEnabled: true, action: 'enable' }
+  );
+});
+
 

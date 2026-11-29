@@ -3758,49 +3758,214 @@ button {
 }
 
 /* =========================================================
-   RESPONSIVE ADJUSTMENTS FOR SMALLER SCREENS
+   RESPONSIVE LAYOUTS: TABLETS & SMARTPHONES ONLY
+   (Desktop PC >= 1280px landscape remains 100% untouched)
 ========================================================= */
-@media (max-width: 1200px) {
+
+/* 1. Tablet Landscape (e.g. iPad Pro 11" 1194x834, iPad 1024x768) */
+@media (max-width: 1279px) and (min-width: 901px) and (min-height: 541px) {
+  .steam-tabletop {
+    --dock-h: 108px;
+    --card-h: clamp(
+      114px,
+      min(calc((100dvh - var(--dock-h) - 44px) / 3), calc((100vw - 458px) / 3.623)),
+      196px
+    );
+    --card-w: calc(var(--card-h) * 0.7246);
+    height: 100dvh;
+  }
+
   .steam-playmat {
-    grid-template-columns: 176px minmax(0, 1fr) 96px 96px;
+    grid-template-columns: 196px minmax(0, 1fr) 98px 94px;
     gap: 10px;
     padding: 10px 12px 8px;
   }
 
-  .steam-tabletop {
-    --card-h: clamp(130px, calc((100vh - var(--dock-h) - 48px) / 3), 204px);
-  }
-
-  .steam-bottom-dock {
-    grid-template-columns: 248px minmax(0, 1fr) auto auto;
+  .steam-tier-row {
     gap: 10px;
-    padding: 8px 12px;
   }
 
-  .portrait-turn-banner {
-    bottom: calc(100% + 22px);
-  }
-
-  .portrait-turn-banner-inner {
-    padding: 5px 14px 6px;
+  .steam-opponent-plaque {
+    padding: 8px 8px 7px;
     gap: 7px;
   }
 
-  .portrait-turn-calligraphy {
-    font-size: 1.22rem;
+  .opponent-avatar-frame {
+    width: 40px;
+    height: 46px;
   }
 
-  .portrait-turn-filigree {
+  .opponent-name {
+    font-size: 0.9rem;
+  }
+
+  .steam-opponent-plaque .prestige-medal {
+    width: 26px;
+    height: 26px;
+    font-size: 0.86rem;
+  }
+
+  .opponent-substats {
+    font-size: 0.74rem;
+    gap: 6px;
+  }
+
+  .opponent-economy-strip {
+    gap: 3px;
+  }
+
+  .opp-mini-card,
+  .opp-mini-chip {
+    width: 22px;
+    height: 22px;
+    font-size: 0.76rem;
+  }
+
+  .steam-chip-stack-visual {
+    transform: scale(0.86);
+    transform-origin: center bottom;
+  }
+
+  .steam-chip-count {
+    font-size: 1.55rem;
+    width: 26px;
+  }
+
+  .steam-noble-tile {
+    --noble-size: clamp(78px, calc((100dvh - var(--dock-h) - 72px) / 5), 94px);
+  }
+
+  .steam-bottom-dock {
+    grid-template-columns: 254px minmax(0, 1fr) auto auto;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .dock-avatar-frame {
+    width: 44px;
+    height: 52px;
+    border-radius: 22px 22px 8px 8px;
+  }
+
+  .dock-name-row {
+    gap: 6px;
+  }
+
+  .dock-merchant-name {
+    font-size: 0.92rem;
+  }
+
+  .steam-bottom-dock .prestige-medal.is-sm {
+    width: 26px;
+    height: 26px;
+    font-size: 0.86rem;
+  }
+
+  .steam-bottom-dock .turn-timer-pill {
+    min-width: 34px;
+    padding: 1px 6px;
+    font-size: 0.74rem;
+  }
+
+  .dock-turn-status {
+    font-size: 0.74rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dock-economy-board {
+    gap: 4px;
+  }
+
+  .dock-color-slot {
+    min-width: 42px;
+    padding: 4px 4px;
+    gap: 4px;
+  }
+
+  .dock-bonus-card {
     width: 28px;
-    height: 11px;
+    height: 32px;
+    font-size: 0.96rem;
+  }
+
+  .dock-chip-circle {
+    width: 23px;
+    height: 23px;
+    font-size: 0.82rem;
+  }
+
+  .dock-gold-slot {
+    min-width: 56px;
+    padding: 4px 5px;
+    gap: 3px;
+  }
+
+  .dock-gold-label,
+  .dock-cap-readout {
+    font-size: 0.7rem;
+  }
+
+  .dock-reserved-tray {
+    gap: 4px;
+    padding-left: 8px;
+  }
+
+  .dock-reserved-empty,
+  .steam-dev-card.is-compact {
+    width: 48px;
+    height: 70px;
+  }
+
+  .dock-utils {
+    gap: 4px;
+    padding-left: 8px;
+  }
+
+  .dock-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner {
+    bottom: calc(100% + 14px);
+    left: 2px;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner-inner {
+    padding: 4px 12px 5px;
+    gap: 6px;
+  }
+
+  .steam-bottom-dock .portrait-turn-calligraphy {
+    font-size: 1.12rem;
+  }
+
+  .steam-bottom-dock .portrait-turn-filigree {
+    width: 24px;
+    height: 10px;
   }
 }
 
-@media (max-width: 900px) {
+/* 2. Portrait Tablets (iPad Pro 3rd Gen 834x1194 / 1024x1366, Galaxy Tab S12 Ultra 925x1480)
+      + Smartphones Portrait Base (Galaxy S26 Ultra 412x915, iPhone 17 Pro 402x874) */
+@media (max-width: 1080px) and (orientation: portrait), (max-width: 760px) {
   .setup-stage {
     height: auto;
-    min-height: 100vh;
+    min-height: 100dvh;
     overflow-y: auto;
+    overflow-x: hidden;
+    justify-content: flex-start;
+    padding: max(12px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    gap: 14px;
+  }
+
+  .setup-sound-corner-group {
+    position: static;
+    top: auto;
+    right: auto;
+    align-self: flex-end;
+    z-index: 12;
   }
 
   .setup-workspace {
@@ -3814,16 +3979,1120 @@ button {
   }
 
   .setup-seat-portrait-wrap {
-    min-height: 180px;
+    min-height: 175px;
   }
 
   .setup-seat-add {
-    min-height: 240px;
+    min-height: 210px;
   }
 
   .local-multi-grid,
   .tv-lobby-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Portrait Tabletop Transformation: Vertical Banded Layout (Zero Overlap) */
+  .steam-tabletop {
+    --dock-h: 152px;
+    --card-h: clamp(
+      118px,
+      min(calc((100vw - 68px) / 3.623), calc((100dvh - 510px) / 3)),
+      232px
+    );
+    --card-w: calc(var(--card-h) * 0.7246);
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .steam-playmat {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: stretch;
+    gap: 8px;
+    padding: max(8px, env(safe-area-inset-top)) 12px 26px;
+    overflow: hidden;
+  }
+
+  /* Band 1: Opponents Horizontal Strip */
+  .steam-opponents-col {
+    order: 1;
+    height: auto;
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .steam-opponent-plaque {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .opponent-avatar-frame {
+    width: 42px;
+    height: 46px;
+    border-radius: 20px 20px 6px 6px;
+  }
+
+  .opponent-name {
+    font-size: 0.94rem;
+  }
+
+  .opponent-substats {
+    font-size: 0.74rem;
+  }
+
+  .opponent-economy-strip {
+    gap: 3px;
+  }
+
+  .opp-mini-card,
+  .opp-mini-chip {
+    width: 22px;
+    height: 22px;
+    font-size: 0.76rem;
+  }
+
+  /* Band 2: Nobles Horizontal Strip */
+  .steam-nobles-col {
+    order: 2;
+    height: auto;
+    flex-shrink: 0;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .steam-noble-tile {
+    --noble-size: clamp(74px, calc((100vw - 72px) / 5), 108px);
+  }
+
+  /* Band 3: Center Hero 3x5 Development Card Market */
+  .steam-market-zone {
+    order: 3;
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .steam-tier-row {
+    gap: 8px;
+  }
+
+  /* Band 4: 6 Poker Chip Stacks Horizontal Bar */
+  .steam-chip-bank-col {
+    order: 4;
+    height: auto;
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    align-items: end;
+    justify-items: center;
+    gap: 6px;
+    padding: 2px 0;
+  }
+
+  .steam-chip-slot {
+    width: 100%;
+    height: 82px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0;
+    gap: 0;
+  }
+
+  .steam-chip-stack-visual {
+    transform: scale(0.86);
+    transform-origin: center bottom;
+  }
+
+  .steam-chip-count {
+    position: absolute;
+    top: 2px;
+    right: 6px;
+    z-index: 8;
+    width: auto;
+    margin: 0;
+    padding: 1px 6px;
+    border-radius: 7px;
+    background: rgba(20, 10, 22, 0.84);
+    border: 1px solid rgba(226, 189, 109, 0.55);
+    font-size: 0.94rem;
+    line-height: 1.2;
+    -webkit-text-stroke: 0;
+    text-shadow: none;
+  }
+
+  .steam-chip-pick-badge {
+    top: 2px;
+    left: 6px;
+    right: auto;
+  }
+
+  /* Band 5: Ergonomic Two-Row Bottom Merchant Dock */
+  .steam-bottom-dock {
+    height: auto;
+    min-height: var(--dock-h);
+    padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 8px 10px;
+    align-items: center;
+  }
+
+  .dock-merchant-identity {
+    grid-column: 1 / 2;
+    grid-row: 1 / 2;
+    gap: 9px;
+  }
+
+  .dock-utils {
+    grid-column: 2 / 3;
+    grid-row: 1 / 2;
+    padding-left: 0;
+    border-left: none;
+    gap: 5px;
+    justify-self: end;
+  }
+
+  .dock-economy-board {
+    grid-column: 1 / 2;
+    grid-row: 2 / 3;
+    justify-content: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .dock-reserved-tray {
+    grid-column: 2 / 3;
+    grid-row: 2 / 3;
+    padding-left: 8px;
+    gap: 6px;
+    justify-self: end;
+  }
+
+  .dock-avatar-frame {
+    width: 48px;
+    height: 54px;
+    border-radius: 24px 24px 7px 7px;
+  }
+
+  .dock-merchant-name {
+    font-size: 1.04rem;
+  }
+
+  .dock-turn-status {
+    font-size: 0.78rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dock-color-slot {
+    min-width: 0;
+    flex: 1;
+    padding: 4px 5px;
+    gap: 4px;
+  }
+
+  .dock-bonus-card {
+    width: 30px;
+    height: 32px;
+    font-size: 0.98rem;
+  }
+
+  .dock-chip-circle {
+    width: 24px;
+    height: 24px;
+    font-size: 0.84rem;
+  }
+
+  .dock-gold-slot {
+    min-width: 62px;
+    padding: 4px 6px;
+    gap: 2px;
+  }
+
+  .dock-gold-label,
+  .dock-cap-readout {
+    font-size: 0.72rem;
+  }
+
+  .dock-reserved-empty,
+  .steam-dev-card.is-compact {
+    width: 50px;
+    height: 70px;
+  }
+
+  .dock-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .floating-gem-bar {
+    bottom: calc(var(--dock-h) + 12px);
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 7px 10px;
+    gap: 6px;
+  }
+
+  .floating-gem-hint {
+    font-size: 0.8rem;
+  }
+
+  .floating-confirm-btn {
+    padding: 7px 13px;
+    font-size: 0.86rem;
+  }
+
+  .picked-chip-pill {
+    padding: 4px 9px 4px 6px;
+    font-size: 0.82rem;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner {
+    bottom: calc(100% + 2px);
+    left: 6px;
+    transform: none;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner-inner {
+    padding: 2px 10px 3px;
+    gap: 5px;
+  }
+
+  .steam-bottom-dock .portrait-turn-calligraphy {
+    font-size: 0.96rem;
+  }
+
+  .steam-bottom-dock .portrait-turn-filigree {
+    width: 18px;
+    height: 9px;
+  }
+
+  .chronicle-popover,
+  .sound-theme-popover.is-dock {
+    right: 10px;
+    left: 10px;
+    width: auto;
+    max-width: 380px;
+    margin-left: auto;
+    bottom: calc(var(--dock-h) + 10px);
+  }
+}
+
+/* 3. Smartphone Portrait Fine-Tuning (iPhone 17 Pro 402x874, Galaxy S26 Ultra 412x915) */
+@media (max-width: 680px) {
+  .setup-stage {
+    padding: max(10px, env(safe-area-inset-top)) 12px max(22px, env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+
+  .setup-sound-corner-group {
+    gap: 6px;
+  }
+
+  .setup-sound-corner-btn {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+
+  .setup-top-bar {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .emblem-wordmark,
+  .emblem-wordmark-shadow,
+  .emblem-wordmark-glow {
+    font-size: clamp(2.45rem, 11.5vw, 3.4rem);
+  }
+
+  .setup-mode-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1.38fr 0.68fr 0.94fr;
+    padding: 4px;
+    gap: 4px;
+  }
+
+  .setup-tab-btn {
+    padding: 8px 3px;
+    font-size: 0.72rem;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .setup-portrait-grid {
+    gap: 10px;
+  }
+
+  .setup-seat-card {
+    padding: 9px 9px 10px;
+    gap: 7px;
+  }
+
+  .setup-seat-portrait-wrap {
+    min-height: 132px;
+  }
+
+  .setup-seat-footer {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    min-height: 36px;
+  }
+
+  .setup-seat-name {
+    font-size: 0.96rem;
+    line-height: 1.2;
+  }
+
+  .setup-seat-sub {
+    font-size: 0.72rem;
+    line-height: 1.2;
+  }
+
+  .setup-name-input {
+    padding: 6px 10px;
+    font-size: 0.92rem;
+  }
+
+  .setup-seat-add {
+    min-height: 175px;
+    padding: 12px 8px;
+    gap: 10px;
+  }
+
+  .setup-add-medallion {
+    width: 58px;
+    height: 58px;
+  }
+
+  .setup-add-label {
+    font-size: 0.9rem;
+    white-space: nowrap;
+  }
+
+  .setup-add-hint {
+    font-size: 0.72rem;
+    text-align: center;
+  }
+
+  .setup-control-hint {
+    font-size: 0.76rem;
+    text-align: center;
+  }
+
+  /* Smartphone Portrait Tabletop: Exact Fit Inside 402x874 & 412x915 */
+  .steam-tabletop {
+    --dock-h: 122px;
+    --card-h: clamp(
+      84px,
+      min(calc((100vw - 28px) / 3.623), calc((100dvh - 422px) / 3)),
+      116px
+    );
+    --card-w: calc(var(--card-h) * 0.7246);
+  }
+
+  .steam-playmat {
+    gap: 6px;
+    padding: max(6px, env(safe-area-inset-top)) 6px 22px;
+  }
+
+  /* Opponents Strip (Ultra-Clean 2 or 3 Side-by-Side) */
+  .steam-opponents-col {
+    gap: 5px;
+  }
+
+  .steam-opponent-plaque {
+    padding: 5px 6px;
+    gap: 4px;
+    border-radius: 10px;
+  }
+
+  .opponent-portrait-row {
+    gap: 5px;
+  }
+
+  .opponent-avatar-frame {
+    width: 28px;
+    height: 32px;
+    border-radius: 12px 12px 5px 5px;
+    border-width: 1px;
+  }
+
+  .opponent-ai-crest {
+    font-size: 0.54rem;
+    line-height: 1.25;
+  }
+
+  .opponent-name {
+    font-size: 0.76rem;
+  }
+
+  .opponent-substats {
+    font-size: 0.62rem;
+    gap: 4px;
+  }
+
+  .opponent-turn-label {
+    font-size: 0.62rem;
+  }
+
+  .steam-opponent-plaque .prestige-medal {
+    width: 24px;
+    height: 24px;
+    font-size: 0.82rem;
+    border-width: 1.5px;
+  }
+
+  .opponent-economy-strip {
+    gap: 2px;
+  }
+
+  .opp-econ-col {
+    gap: 2px;
+  }
+
+  .opp-mini-card,
+  .opp-mini-chip {
+    width: 16px;
+    height: 16px;
+    font-size: 0.6rem;
+    border-width: 1px;
+  }
+
+  .opp-mini-card.is-spacer {
+    font-size: 0.62rem;
+  }
+
+  .opponent-action-whisper {
+    font-size: 0.68rem;
+    padding: 2px 6px;
+    top: -12px;
+  }
+
+  /* Nobles Strip (4-5 Tiles Centered in 1 Row) */
+  .steam-nobles-col {
+    gap: 5px;
+  }
+
+  .steam-noble-tile {
+    --noble-size: clamp(56px, calc((100vw - 38px) / 5), 68px);
+    border-radius: 7px;
+    border-width: 1.5px;
+  }
+
+  .steam-noble-strip {
+    width: 33%;
+    min-width: 18px;
+    padding: 2px 2px 3px;
+    gap: 2px;
+  }
+
+  .steam-noble-req {
+    width: 15px;
+    height: 16px;
+    border-radius: 3px;
+    border-width: 1.1px;
+    font-size: 0.64rem;
+  }
+
+  .steam-noble-pv {
+    right: 4px;
+    bottom: 2px;
+    font-size: 1.16rem;
+    -webkit-text-stroke: 2px #1c0f1b;
+  }
+
+  /* 3x5 Development Card Market */
+  .steam-market-zone {
+    gap: 5px;
+  }
+
+  .steam-tier-row {
+    gap: 4px;
+  }
+
+  .steam-deck-body {
+    border-radius: 7px;
+    border-width: 1.5px;
+    box-shadow:
+      1px 1px 0 #ebe5da,
+      2px 2px 0 #8a7f74,
+      3px 3px 0 #dad3c6,
+      5px 7px 12px rgba(0, 0, 0, 0.6);
+  }
+
+  .steam-deck-art-overlay {
+    gap: 4px;
+    padding: 5px 3px 6px;
+  }
+
+  .steam-deck-count-seal {
+    min-width: 30px;
+    height: 24px;
+    padding: 0 5px;
+    border-radius: 6px;
+    border-width: 1.2px;
+  }
+
+  .steam-deck-count {
+    font-size: 0.96rem;
+    -webkit-text-stroke: 1.5px rgba(18, 9, 14, 0.94);
+  }
+
+  .steam-deck-dots {
+    gap: 3px;
+    padding: 2px 5px;
+  }
+
+  .steam-deck-dot {
+    width: 5px;
+    height: 5px;
+  }
+
+  .steam-dev-card {
+    border-radius: 7px;
+  }
+
+  .steam-card-front-face {
+    border-width: 1.2px;
+  }
+
+  .steam-card-header {
+    height: 27%;
+    min-height: 24px;
+    padding: 2px 4px;
+  }
+
+  .steam-card-pv {
+    font-size: 1.02rem;
+    -webkit-text-stroke: 2px #1c101b;
+  }
+
+  .steam-card-gem-svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .steam-card-costs {
+    padding: 3px 3px 4px;
+    gap: 2px;
+  }
+
+  .steam-cost-pip {
+    width: 15px;
+    height: 15px;
+    border-width: 1.2px;
+    font-size: 0.64rem;
+  }
+
+  /* 6-Stack Horizontal Chip Bank Bar */
+  .steam-chip-bank-col {
+    gap: 2px;
+    padding: 0;
+  }
+
+  .steam-chip-slot {
+    height: 58px;
+  }
+
+  .steam-chip-stack-visual {
+    transform: scale(0.65);
+    transform-origin: center bottom;
+    margin: 0 -12px;
+  }
+
+  .steam-chip-count {
+    top: 0;
+    right: 2px;
+    padding: 0 5px;
+    font-size: 0.74rem;
+    border-radius: 5px;
+  }
+
+  /* Compact 2-Row Smartphone Bottom Merchant Dock */
+  .steam-bottom-dock {
+    padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+    gap: 6px 6px;
+  }
+
+  .dock-merchant-identity {
+    gap: 6px;
+  }
+
+  .dock-avatar-frame {
+    width: 32px;
+    height: 36px;
+    border-radius: 15px 15px 5px 5px;
+    border-width: 1.5px;
+  }
+
+  .dock-merchant-info {
+    gap: 2px;
+  }
+
+  .dock-name-row {
+    gap: 4px;
+  }
+
+  .dock-merchant-name {
+    font-size: 0.8rem;
+  }
+
+  .steam-bottom-dock .prestige-medal.is-sm {
+    width: 22px;
+    height: 22px;
+    font-size: 0.76rem;
+  }
+
+  .steam-bottom-dock .turn-timer-pill {
+    min-width: 30px;
+    padding: 1px 5px;
+    font-size: 0.7rem;
+  }
+
+  .dock-turn-status {
+    font-size: 0.66rem;
+  }
+
+  .dock-utils {
+    gap: 2px;
+  }
+
+  .dock-icon-btn {
+    width: 27px;
+    height: 27px;
+    border-radius: 7px;
+  }
+
+  .dock-icon-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner {
+    bottom: calc(100% + 1px);
+    left: 4px;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner-inner {
+    padding: 1px 8px 2px;
+    gap: 4px;
+  }
+
+  .steam-bottom-dock .portrait-turn-calligraphy {
+    font-size: 0.84rem;
+  }
+
+  .steam-bottom-dock .portrait-turn-filigree {
+    width: 14px;
+    height: 8px;
+  }
+
+  .dock-economy-board {
+    gap: 3px;
+  }
+
+  .dock-color-slot {
+    padding: 3px 2px;
+    gap: 3px;
+    border-radius: 7px;
+  }
+
+  .dock-bonus-card {
+    width: 22px;
+    height: 23px;
+    font-size: 0.76rem;
+    border-radius: 4px;
+    border-width: 1.2px;
+  }
+
+  .dock-chip-circle {
+    width: 20px;
+    height: 20px;
+    font-size: 0.72rem;
+    border-width: 1.4px;
+  }
+
+  .dock-gold-slot {
+    min-width: 44px;
+    padding: 3px 3px;
+    gap: 1px;
+    border-radius: 7px;
+  }
+
+  .dock-gold-label {
+    font-size: 0.6rem;
+    line-height: 1;
+  }
+
+  .dock-cap-readout {
+    font-size: 0.58rem;
+    line-height: 1.1;
+  }
+
+  .dock-reserved-tray {
+    gap: 3px;
+    padding-left: 5px;
+  }
+
+  .dock-reserved-empty,
+  .steam-dev-card.is-compact {
+    width: 34px;
+    height: 49px;
+    border-radius: 5px;
+  }
+
+  .dock-reserved-empty {
+    gap: 2px;
+    font-size: 0.58rem;
+  }
+
+  .dock-reserved-empty svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  .steam-dev-card.is-compact .steam-card-header {
+    min-height: 15px;
+    padding: 1px 2px;
+  }
+
+  .steam-dev-card.is-compact .steam-card-pv {
+    font-size: 0.72rem;
+    -webkit-text-stroke: 1.4px #1c101b;
+  }
+
+  .steam-dev-card.is-compact .steam-card-gem-svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .steam-dev-card.is-compact .steam-cost-pip {
+    width: 11px;
+    height: 11px;
+    font-size: 0.52rem;
+    border-width: 1px;
+  }
+
+  .floating-gem-bar {
+    bottom: calc(var(--dock-h) + 8px);
+    padding: 6px 8px;
+    gap: 5px;
+  }
+
+  .floating-gem-hint {
+    display: none;
+  }
+
+  .steam-toast {
+    max-width: calc(100vw - 24px);
+    font-size: 0.96rem;
+    padding: 10px 18px;
+  }
+}
+
+/* 4. Smartphone Landscape Compact Tabletop (iPhone 17 Pro 874x402, Galaxy S26 Ultra 915x412) */
+@media (max-height: 540px) and (orientation: landscape) {
+  .steam-tabletop {
+    --dock-h: 64px;
+    --card-h: clamp(
+      76px,
+      min(calc((100dvh - var(--dock-h) - 22px) / 3), calc((100vw - 324px) / 3.623)),
+      110px
+    );
+    --card-w: calc(var(--card-h) * 0.7246);
+    height: 100dvh;
+  }
+
+  .steam-playmat {
+    display: grid;
+    grid-template-columns: 146px minmax(0, 1fr) 72px 66px;
+    gap: 6px;
+    padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+    align-items: center;
+  }
+
+  .steam-opponents-col {
+    gap: 5px;
+  }
+
+  .steam-opponent-plaque {
+    padding: 5px 6px;
+    gap: 4px;
+    border-radius: 9px;
+  }
+
+  .opponent-avatar-frame {
+    width: 28px;
+    height: 32px;
+  }
+
+  .opponent-name {
+    font-size: 0.74rem;
+  }
+
+  .opponent-substats {
+    font-size: 0.6rem;
+    gap: 4px;
+  }
+
+  .steam-opponent-plaque .prestige-medal {
+    width: 22px;
+    height: 22px;
+    font-size: 0.76rem;
+  }
+
+  .opponent-economy-strip {
+    gap: 2px;
+  }
+
+  .opp-mini-card,
+  .opp-mini-chip {
+    width: 16px;
+    height: 16px;
+    font-size: 0.6rem;
+    border-width: 1px;
+  }
+
+  .steam-market-zone {
+    gap: 4px;
+  }
+
+  .steam-tier-row {
+    gap: 5px;
+  }
+
+  .steam-card-header {
+    min-height: 22px;
+    padding: 2px 4px;
+  }
+
+  .steam-card-pv {
+    font-size: 0.96rem;
+    -webkit-text-stroke: 1.8px #1c101b;
+  }
+
+  .steam-card-gem-svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .steam-card-costs {
+    padding: 2px 3px 3px;
+    gap: 2px;
+  }
+
+  .steam-cost-pip {
+    width: 14px;
+    height: 14px;
+    font-size: 0.6rem;
+    border-width: 1.1px;
+  }
+
+  .steam-deck-count-seal {
+    min-width: 28px;
+    height: 22px;
+    padding: 0 4px;
+  }
+
+  .steam-deck-count {
+    font-size: 0.92rem;
+    -webkit-text-stroke: 1.4px rgba(18, 9, 14, 0.92);
+  }
+
+  .steam-deck-dots {
+    gap: 2px;
+    padding: 1px 4px;
+  }
+
+  .steam-deck-dot {
+    width: 4px;
+    height: 4px;
+  }
+
+  .steam-chip-bank-col {
+    gap: 0;
+    padding: 0;
+  }
+
+  .steam-chip-slot {
+    height: 48px;
+    padding: 0;
+    gap: 2px;
+  }
+
+  .steam-chip-stack-visual {
+    transform: scale(0.56);
+    transform-origin: right bottom;
+    margin-left: -26px;
+  }
+
+  .steam-chip-count {
+    font-size: 0.96rem;
+    width: 20px;
+    margin-bottom: 6px;
+    -webkit-text-stroke: 2px rgba(22, 10, 22, 0.96);
+  }
+
+  .steam-nobles-col {
+    gap: 4px;
+  }
+
+  .steam-noble-tile {
+    --noble-size: clamp(50px, calc((100dvh - var(--dock-h) - 34px) / 5), 64px);
+    border-radius: 6px;
+    border-width: 1.4px;
+  }
+
+  .steam-noble-strip {
+    min-width: 16px;
+    padding: 2px;
+    gap: 1px;
+  }
+
+  .steam-noble-req {
+    width: 14px;
+    height: 14px;
+    font-size: 0.58rem;
+    border-width: 1px;
+  }
+
+  .steam-noble-pv {
+    font-size: 1rem;
+    right: 3px;
+    bottom: 1px;
+    -webkit-text-stroke: 1.8px #1c0f1b;
+  }
+
+  .steam-bottom-dock {
+    height: var(--dock-h);
+    padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
+    grid-template-columns: 206px minmax(0, 1fr) auto auto;
+    gap: 6px;
+  }
+
+  .dock-avatar-frame {
+    width: 30px;
+    height: 36px;
+    border-radius: 14px 14px 5px 5px;
+  }
+
+  .dock-name-row {
+    gap: 4px;
+  }
+
+  .dock-merchant-name {
+    font-size: 0.78rem;
+  }
+
+  .steam-bottom-dock .prestige-medal.is-sm {
+    width: 22px;
+    height: 22px;
+    font-size: 0.74rem;
+  }
+
+  .steam-bottom-dock .turn-timer-pill {
+    min-width: 28px;
+    padding: 1px 4px;
+    font-size: 0.66rem;
+  }
+
+  .dock-turn-status {
+    font-size: 0.64rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dock-economy-board {
+    gap: 4px;
+  }
+
+  .dock-color-slot {
+    min-width: 38px;
+    padding: 2px 4px;
+    gap: 2px;
+  }
+
+  .dock-bonus-card {
+    width: 22px;
+    height: 22px;
+    font-size: 0.78rem;
+  }
+
+  .dock-chip-circle {
+    width: 20px;
+    height: 20px;
+    font-size: 0.72rem;
+  }
+
+  .dock-gold-slot {
+    min-width: 46px;
+    padding: 2px 4px;
+    gap: 1px;
+  }
+
+  .dock-gold-label,
+  .dock-cap-readout {
+    font-size: 0.6rem;
+  }
+
+  .dock-reserved-tray {
+    gap: 4px;
+    padding-left: 6px;
+  }
+
+  .dock-reserved-empty,
+  .steam-dev-card.is-compact {
+    width: 34px;
+    height: 48px;
+  }
+
+  .dock-reserved-empty {
+    font-size: 0.54rem;
+  }
+
+  .dock-utils {
+    gap: 3px;
+    padding-left: 6px;
+  }
+
+  .dock-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner {
+    bottom: calc(100% + 4px);
+    left: 4px;
+  }
+
+  .steam-bottom-dock .portrait-turn-banner-inner {
+    padding: 2px 8px 3px;
+    gap: 4px;
+  }
+
+  .steam-bottom-dock .portrait-turn-calligraphy {
+    font-size: 0.86rem;
+  }
+
+  .steam-bottom-dock .portrait-turn-filigree {
+    width: 15px;
+    height: 8px;
   }
 }
 

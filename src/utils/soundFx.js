@@ -11,27 +11,30 @@ import {
   clampVolume,
   buildEventNotes,
   getGemPitchRatio,
+  computeSfxBusGain,
+  computeBgmBusGain,
 } from './soundThemes';
 
-const SFX_BUS_BOOST = 3.8; // Calibrates subtle 0.04..0.08 note schedules into crisp audible tabletop foley
 const BGM_LOOKAHEAD_MS = 100;
 const BGM_SCHEDULE_AHEAD_SEC = 0.28;
 
 let audioCtx = null;
-let masterBus = null;
 let sfxBus = null;
 let bgmBus = null;
 
 let activeThemeId = DEFAULT_SOUND_THEME;
 let masterVolume = 0.78;
-let bgmVolume = 0.48;
+let bgmVolume = 0.52;
 let bgmEnabled = false;
 let bgmRunning = false;
 let bgmTimerId = null;
 let bgmNextStepTime = 0;
 let bgmStepIndex = 0;
+let bgmNotesScheduled = 0;
 let unlockListenersAttached = false;
 let hasUserGesture = false;
+
+const stateListeners = new Set();
 
 const sfxCounts = {
   chipPick: 0,
@@ -50,17 +53,53 @@ const sfxCounts = {
   countdownTick: 0,
 };
 
-function syncDebugHook() {
-  if (typeof window === 'undefined') return;
-  window.__SPLENDOR_AUDIO__ = {
-    contextState: audioCtx ? audioCtx.state : 'uninitialized',
+function buildAudioSnapshot() {
+  const ctxState = audioCtx ? audioCtx.state : 'uninitialized';
+  return {
+    contextState: ctxState,
     theme: activeThemeId,
     masterVolume,
     bgmEnabled,
     bgmRunning,
+    bgmPlaying: bgmEnabled && bgmRunning && ctxState === 'running',
     bgmVolume,
+    bgmNotesScheduled,
     sfxCounts: { ...sfxCounts },
   };
+}
+
+function syncDebugHook() {
+  if (typeof window === 'undefined') return;
+  const snapshot = buildAudioSnapshot();
+  window.__SPLENDOR_AUDIO__ = snapshot;
+  stateListeners.forEach((listener) => {
+    try {
+      listener(snapshot);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function subscribeAudioState(listener) {
+  if (typeof listener !== 'function') return () => {};
+  stateListeners.add(listener);
+  listener(buildAudioSnapshot());
+  return () => {
+    stateListeners.delete(listener);
+  };
+}
+
+function playSilentUnlockPulse(ctx) {
+  try {
+    const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // Ignore hardware wake-up errors
+  }
 }
 
 function getAudioEngine() {
@@ -72,25 +111,32 @@ function getAudioEngine() {
 
     // Soft studio limiter so overlapping chimes & BGM stay warm and never clip
     const compressor = audioCtx.createDynamicsCompressor();
-    compressor.threshold.setValueAtTime(-14, audioCtx.currentTime);
+    compressor.threshold.setValueAtTime(-12, audioCtx.currentTime);
     compressor.knee.setValueAtTime(16, audioCtx.currentTime);
     compressor.ratio.setValueAtTime(4, audioCtx.currentTime);
     compressor.attack.setValueAtTime(0.003, audioCtx.currentTime);
     compressor.release.setValueAtTime(0.14, audioCtx.currentTime);
 
-    masterBus = audioCtx.createGain();
-    masterBus.gain.setValueAtTime(masterVolume, audioCtx.currentTime);
-
+    // Independent SFX and BGM buses feed the studio limiter directly so
+    // adjusting/muting SFX never crushes or silences Renaissance BGM.
     sfxBus = audioCtx.createGain();
-    sfxBus.gain.setValueAtTime(SFX_BUS_BOOST, audioCtx.currentTime);
+    sfxBus.gain.setValueAtTime(computeSfxBusGain(masterVolume), audioCtx.currentTime);
 
     bgmBus = audioCtx.createGain();
-    bgmBus.gain.setValueAtTime(bgmEnabled ? bgmVolume : 0.0001, audioCtx.currentTime);
+    bgmBus.gain.setValueAtTime(computeBgmBusGain(bgmVolume, bgmEnabled), audioCtx.currentTime);
 
-    sfxBus.connect(masterBus);
-    bgmBus.connect(masterBus);
-    masterBus.connect(compressor);
+    sfxBus.connect(compressor);
+    bgmBus.connect(compressor);
     compressor.connect(audioCtx.destination);
+
+    // Automatically start BGM the instant the browser transitions suspended -> running
+    audioCtx.addEventListener('statechange', () => {
+      if (audioCtx && audioCtx.state === 'running' && bgmEnabled && !bgmRunning) {
+        startBgmLoop();
+      } else {
+        syncDebugHook();
+      }
+    });
   }
   syncDebugHook();
   return { ctx: audioCtx, sfxOut: sfxBus, bgmOut: bgmBus };
@@ -102,6 +148,9 @@ function withUnlockedAudio(callback) {
   const { ctx } = engine;
   if (ctx.state === 'running') {
     callback(engine);
+    if (bgmEnabled && !bgmRunning) {
+      startBgmLoop();
+    }
     return;
   }
   if (ctx.state === 'suspended') {
@@ -123,34 +172,59 @@ function withUnlockedAudio(callback) {
 export function unlockAudio() {
   hasUserGesture = true;
   const engine = getAudioEngine();
-  if (!engine) return;
+  if (!engine) return false;
   const { ctx } = engine;
   if (ctx.state === 'suspended') {
+    playSilentUnlockPulse(ctx);
     ctx
       .resume()
       .then(() => {
-        syncDebugHook();
-        if (bgmEnabled && !bgmRunning) {
+        if (ctx.state === 'running' && bgmEnabled && !bgmRunning) {
           startBgmLoop();
+        } else {
+          syncDebugHook();
         }
       })
       .catch(() => {});
-  } else if (ctx.state === 'running' && bgmEnabled && !bgmRunning) {
-    startBgmLoop();
+    return false;
   }
+  if (ctx.state === 'running') {
+    if (bgmEnabled && !bgmRunning) {
+      startBgmLoop();
+    } else {
+      syncDebugHook();
+    }
+    return true;
+  }
+  return false;
 }
 
 export function initAudioUnlock() {
   if (typeof window === 'undefined' || unlockListenersAttached) return;
   unlockListenersAttached = true;
 
-  const onFirstGesture = () => {
-    unlockAudio();
+  const onUserGesture = (event) => {
+    // Let dedicated BGM toggle buttons / 'B' shortcut manage their own unlock/toggle
+    // inside their click/keydown handler so pointerdown never races ahead of click.
+    if (event?.target?.closest?.('[data-bgm-toggle="true"], [data-popover-bgm-toggle="true"]')) {
+      return;
+    }
+    if (event?.type === 'keydown' && (event.key === 'b' || event.key === 'B')) {
+      return;
+    }
+    if (!audioCtx || audioCtx.state !== 'running' || (bgmEnabled && !bgmRunning)) {
+      unlockAudio();
+    }
   };
 
-  window.addEventListener('pointerdown', onFirstGesture, { passive: true });
-  window.addEventListener('keydown', onFirstGesture, { passive: true });
-  window.addEventListener('touchstart', onFirstGesture, { passive: true });
+  // Use capture phase + guaranteed HTML user-activation events (click, pointerup,
+  // mousedown, touchend, keydown) so cross-origin iframes (e.g. AI Studio Preview)
+  // and mobile WebViews always unlock Web Audio on the very first interaction.
+  const gestureEvents = ['pointerdown', 'pointerup', 'mousedown', 'click', 'touchend', 'keydown'];
+  gestureEvents.forEach((evt) => {
+    window.addEventListener(evt, onUserGesture, { capture: true, passive: true });
+  });
+
   syncDebugHook();
 }
 
@@ -181,6 +255,7 @@ function scheduleBgmVoice(ctx, dest, { freq, start, dur, peak, wave, lowpassHz, 
 
   osc.start(start);
   osc.stop(start + dur + 0.03);
+  bgmNotesScheduled += 1;
 }
 
 function tickBgmScheduler() {
@@ -189,9 +264,10 @@ function tickBgmScheduler() {
   const stepSec = score.stepSec || 0.38;
 
   if (bgmNextStepTime < audioCtx.currentTime - 0.15) {
-    bgmNextStepTime = audioCtx.currentTime + 0.05;
+    bgmNextStepTime = audioCtx.currentTime + 0.03;
   }
 
+  const prevScheduled = bgmNotesScheduled;
   while (bgmNextStepTime < audioCtx.currentTime + BGM_SCHEDULE_AHEAD_SEC) {
     const step = score.steps[bgmStepIndex % score.steps.length];
     const t = bgmNextStepTime;
@@ -203,8 +279,8 @@ function tickBgmScheduler() {
         dur: stepSec * 3.6,
         peak: 0.14,
         wave: score.bassWave,
-        lowpassHz: 680,
-        attack: 0.045,
+        lowpassHz: 780,
+        attack: 0.04,
       });
     }
     if (step.arp) {
@@ -212,7 +288,7 @@ function tickBgmScheduler() {
         freq: step.arp,
         start: t,
         dur: stepSec * 1.45,
-        peak: 0.095,
+        peak: 0.1,
         wave: score.arpWave,
         lowpassHz: score.lowpassHz,
         attack: 0.014,
@@ -223,7 +299,7 @@ function tickBgmScheduler() {
         freq: step.lead,
         start: t + 0.012,
         dur: stepSec * 1.85,
-        peak: 0.11,
+        peak: 0.115,
         wave: score.leadWave,
         lowpassHz: score.lowpassHz * 1.15,
         attack: 0.018,
@@ -233,7 +309,7 @@ function tickBgmScheduler() {
         freq: step.lead * 1.5,
         start: t + 0.02,
         dur: stepSec * 1.1,
-        peak: 0.025,
+        peak: 0.028,
         wave: 'sine',
         lowpassHz: score.lowpassHz * 1.3,
         attack: 0.025,
@@ -243,6 +319,10 @@ function tickBgmScheduler() {
     bgmNextStepTime += stepSec;
     bgmStepIndex = (bgmStepIndex + 1) % score.steps.length;
   }
+
+  if (bgmNotesScheduled !== prevScheduled) {
+    syncDebugHook();
+  }
 }
 
 function startBgmLoop() {
@@ -251,15 +331,18 @@ function startBgmLoop() {
   const { ctx, bgmOut } = engine;
   if (ctx.state !== 'running') return;
 
+  const now = ctx.currentTime;
   if (!bgmRunning) {
     bgmRunning = true;
-    bgmNextStepTime = ctx.currentTime + 0.04;
+    bgmNextStepTime = now + 0.02;
     if (bgmTimerId) clearInterval(bgmTimerId);
     bgmTimerId = setInterval(tickBgmScheduler, BGM_LOOKAHEAD_MS);
   }
 
-  bgmOut.gain.cancelScheduledValues(ctx.currentTime);
-  bgmOut.gain.setTargetAtTime(Math.max(0.0001, bgmVolume), ctx.currentTime, 0.14);
+  const targetGain = computeBgmBusGain(bgmVolume, true);
+  bgmOut.gain.cancelScheduledValues(now);
+  bgmOut.gain.setValueAtTime(Math.max(0.0001, bgmOut.gain.value || 0.0001), now);
+  bgmOut.gain.linearRampToValueAtTime(targetGain, now + 0.16);
   tickBgmScheduler();
   syncDebugHook();
 }
@@ -271,30 +354,37 @@ function stopBgmLoop() {
     bgmTimerId = null;
   }
   if (audioCtx && bgmBus) {
-    bgmBus.gain.cancelScheduledValues(audioCtx.currentTime);
-    bgmBus.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
+    const now = audioCtx.currentTime;
+    bgmBus.gain.cancelScheduledValues(now);
+    bgmBus.gain.setValueAtTime(Math.max(0.0001, bgmBus.gain.value || 0.0001), now);
+    bgmBus.gain.linearRampToValueAtTime(0.0001, now + 0.1);
   }
   syncDebugHook();
 }
 
-export function setBgmEnabled(enabled) {
+export function setBgmEnabled(enabled, { fromUserGesture = false } = {}) {
   bgmEnabled = Boolean(enabled);
+  if (fromUserGesture) {
+    hasUserGesture = true;
+  }
   if (bgmEnabled) {
-    // Avoid triggering browser autoplay warnings before the first user gesture;
-    // unlockAudio() will immediately start BGM on the first pointerdown/keydown/touchstart.
     if (hasUserGesture || audioCtx) {
       const engine = getAudioEngine();
       if (engine) {
         if (engine.ctx.state === 'running') {
           startBgmLoop();
         } else {
+          if (fromUserGesture) {
+            playSilentUnlockPulse(engine.ctx);
+          }
           engine.ctx
             .resume()
             .then(() => {
               if (bgmEnabled && engine.ctx.state === 'running') {
                 startBgmLoop();
+              } else {
+                syncDebugHook();
               }
-              syncDebugHook();
             })
             .catch(() => {});
         }
@@ -318,7 +408,10 @@ export function isBgmPlaying() {
 export function setBgmVolume(vol) {
   bgmVolume = clampVolume(vol);
   if (bgmBus && audioCtx && bgmEnabled) {
-    bgmBus.gain.setTargetAtTime(Math.max(0.0001, bgmVolume), audioCtx.currentTime, 0.04);
+    const now = audioCtx.currentTime;
+    bgmBus.gain.cancelScheduledValues(now);
+    bgmBus.gain.setValueAtTime(Math.max(0.0001, bgmBus.gain.value || 0.0001), now);
+    bgmBus.gain.linearRampToValueAtTime(computeBgmBusGain(bgmVolume, true), now + 0.05);
   }
   syncDebugHook();
   return bgmVolume;
@@ -340,8 +433,11 @@ export function getActiveSoundTheme() {
 
 export function setMasterVolume(vol) {
   masterVolume = clampVolume(vol);
-  if (masterBus && audioCtx) {
-    masterBus.gain.setTargetAtTime(masterVolume, audioCtx.currentTime, 0.02);
+  if (sfxBus && audioCtx) {
+    const now = audioCtx.currentTime;
+    sfxBus.gain.cancelScheduledValues(now);
+    sfxBus.gain.setValueAtTime(Math.max(0.0001, sfxBus.gain.value || 0.0001), now);
+    sfxBus.gain.linearRampToValueAtTime(computeSfxBusGain(masterVolume), now + 0.04);
   }
   syncDebugHook();
   return masterVolume;
@@ -352,15 +448,7 @@ export function getMasterVolume() {
 }
 
 export function getAudioDebugState() {
-  return {
-    contextState: audioCtx ? audioCtx.state : 'uninitialized',
-    theme: activeThemeId,
-    masterVolume,
-    bgmEnabled,
-    bgmRunning,
-    bgmVolume,
-    sfxCounts: { ...sfxCounts },
-  };
+  return buildAudioSnapshot();
 }
 
 // =========================================================================

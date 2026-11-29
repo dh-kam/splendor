@@ -589,3 +589,35 @@ export function getBgmScore(themeId) {
   return BGM_SCORES[theme.id] || BGM_SCORES[DEFAULT_SOUND_THEME];
 }
 
+export const SFX_BUS_BOOST = 3.8; // Calibrates subtle 0.04..0.08 note schedules into crisp audible tabletop foley
+export const BGM_BUS_BOOST = 2.4; // Lifts warm low-passed chamber voices into clear, balanced background listening
+
+export function computeSfxBusGain(sfxVolume) {
+  return Number((clampVolume(sfxVolume) * SFX_BUS_BOOST).toFixed(4));
+}
+
+export function computeBgmBusGain(bgmVolume, bgmEnabled = true) {
+  if (!bgmEnabled) return 0.0001;
+  const vol = clampVolume(bgmVolume);
+  if (vol <= 0.001) return 0.0001;
+  return Number(Math.max(0.0001, vol * BGM_BUS_BOOST).toFixed(4));
+}
+
+/**
+ * Resolves a user click on the BGM toggle button:
+ * - If BGM is disabled -> enable and start BGM.
+ * - If BGM is enabled in settings, but browser/iframe autoplay hasn't unlocked AudioContext yet
+ *   -> keep BGM enabled and unlock/start playback instead of accidentally toggling it OFF.
+ * - If BGM is enabled and actively playing -> disable BGM.
+ */
+export function resolveBgmToggleAction({ bgmEnabled, isBgmRunning }) {
+  if (!bgmEnabled) {
+    return { nextEnabled: true, action: 'enable' };
+  }
+  if (!isBgmRunning) {
+    return { nextEnabled: true, action: 'unlock' };
+  }
+  return { nextEnabled: false, action: 'disable' };
+}
+
+

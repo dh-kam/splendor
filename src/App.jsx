@@ -43,6 +43,9 @@ import {
 } from './utils/gemMeta';
 import {
   initAudioUnlock,
+  unlockAudio,
+  isBgmPlaying,
+  subscribeAudioState,
   setSoundTheme,
   setMasterVolume,
   setBgmEnabled,
@@ -61,7 +64,7 @@ import {
   playCountdownTick,
 } from './utils/soundFx';
 import { safeStorageGet, safeStorageSet } from './utils/safeStorage';
-import { getSoundTheme, clampVolume } from './utils/soundThemes';
+import { getSoundTheme, clampVolume, resolveBgmToggleAction } from './utils/soundThemes';
 import { diffGameStates } from './utils/gameEffects';
 import {
   VelvetAmbience,
@@ -281,8 +284,9 @@ export default function App() {
   const [bgmEnabled, setBgmEnabledState] = useState(
     () => safeStorageGet('local', 'splendor_bgm_enabled') !== '0'
   );
+  const [bgmPlaying, setBgmPlaying] = useState(() => isBgmPlaying());
   const [bgmVolume, setBgmVolumeState] = useState(() =>
-    clampVolume(safeStorageGet('local', 'splendor_bgm_volume') ?? 0.48)
+    clampVolume(safeStorageGet('local', 'splendor_bgm_volume') ?? 0.52)
   );
   const [soundTheme, setSoundThemeState] = useState(() =>
     getSoundTheme(safeStorageGet('local', 'splendor_sound_theme')).id
@@ -372,10 +376,6 @@ export default function App() {
     playerNameRef.current = playerName;
   }, [playerName]);
 
-  useEffect(() => {
-    initAudioUnlock();
-  }, []);
-
   const androidBridge = getAndroidBridge();
   const activeRoomCode = gameState?.roomCode || partyRoomCode || '';
   const shareOrigin = resolvePublicShareOrigin({
@@ -444,24 +444,47 @@ export default function App() {
     safeStorageSet('local', 'splendor_sound_volume', String(soundVolume));
   }, [soundVolume]);
 
-  const handleToggleBgm = () => {
-    setBgmEnabledState((prev) => {
-      const next = !prev;
-      setBgmEnabled(next);
-      return next;
+  useEffect(() => {
+    initAudioUnlock();
+    return subscribeAudioState((snap) => {
+      setBgmPlaying(Boolean(snap.bgmPlaying));
     });
+  }, []);
+
+  const handleToggleBgm = () => {
+    const decision = resolveBgmToggleAction({
+      bgmEnabled,
+      isBgmRunning: isBgmPlaying(),
+    });
+    // Execute audio unlock & state change synchronously inside the DOM user gesture
+    // (never inside a React setState updater, which StrictMode invokes twice / asynchronously).
+    if (decision.nextEnabled) {
+      unlockAudio();
+      setBgmEnabled(true, { fromUserGesture: true });
+      if (!bgmEnabled) {
+        setBgmEnabledState(true);
+      }
+    } else {
+      setBgmEnabled(false, { fromUserGesture: true });
+      setBgmEnabledState(false);
+    }
   };
 
   const handleBgmVolumeChange = (nextVol) => {
     const clamped = clampVolume(nextVol);
     setBgmVolumeState(clamped);
     setBgmVolume(clamped);
-    if (clamped > 0 && !bgmEnabled) {
-      setBgmEnabledState(true);
-      setBgmEnabled(true);
+    if (clamped > 0) {
+      unlockAudio();
+      if (!bgmEnabled) {
+        setBgmEnabledState(true);
+        setBgmEnabled(true, { fromUserGesture: true });
+      } else if (!isBgmPlaying()) {
+        setBgmEnabled(true, { fromUserGesture: true });
+      }
     } else if (clamped <= 0.001 && bgmEnabled) {
       setBgmEnabledState(false);
-      setBgmEnabled(false);
+      setBgmEnabled(false, { fromUserGesture: true });
     }
   };
 
@@ -1496,12 +1519,18 @@ export default function App() {
             className={`setup-sound-corner-btn is-bgm ${bgmEnabled ? 'is-active' : ''}`}
             onClick={handleToggleBgm}
             data-bgm-toggle="true"
-            aria-pressed={bgmEnabled}
-            aria-label={bgmEnabled ? '배경음악 끄기' : '배경음악 켜기'}
-            title={bgmEnabled ? '배경음악 끄기 (B)' : '배경음악 켜기 (B)'}
+            aria-pressed={bgmEnabled && bgmPlaying}
+            aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
+            title={
+              bgmEnabled
+                ? bgmPlaying
+                  ? '배경음악 끄기 (B)'
+                  : '클릭하여 배경음악 재생 시작 (B)'
+                : '배경음악 켜기 (B)'
+            }
           >
             <Music size={15} />
-            <span>{bgmEnabled ? 'BGM ON' : 'BGM OFF'}</span>
+            <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
           </button>
 
           <button
@@ -2742,9 +2771,15 @@ export default function App() {
             className={`dock-icon-btn ${bgmEnabled ? 'is-active' : 'is-bgm-off'}`}
             onClick={handleToggleBgm}
             data-bgm-toggle="true"
-            aria-pressed={bgmEnabled}
-            title={bgmEnabled ? '배경음악 끄기 (B)' : '배경음악 켜기 (B)'}
-            aria-label={bgmEnabled ? '배경음악 끄기' : '배경음악 켜기'}
+            aria-pressed={bgmEnabled && bgmPlaying}
+            title={
+              bgmEnabled
+                ? bgmPlaying
+                  ? '배경음악 끄기 (B)'
+                  : '클릭하여 배경음악 재생 시작 (B)'
+                : '배경음악 켜기 (B)'
+            }
+            aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
           >
             <Music size={18} />
           </button>
