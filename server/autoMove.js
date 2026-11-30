@@ -218,6 +218,7 @@ export function executeAutoMove(game, playerId, { isTimeout = false } = {}) {
   }
 
   // On timeout, immediately resolve excess gem return so the timed-out player doesn't stall again
+  let autoReturnRes = null;
   if (
     isTimeout &&
     game.status === 'playing' &&
@@ -225,8 +226,16 @@ export function executeAutoMove(game, playerId, { isTimeout = false } = {}) {
     game.getCurrentPlayer()?.requiresGemReturn
   ) {
     const excessCounts = buildExcessGemReturn(game.getCurrentPlayer());
-    game.returnGems(playerId, excessCounts);
+    autoReturnRes = game.returnGems(playerId, excessCounts);
   }
 
-  return { success: true, move, autoModeEnabled, wasAlreadyAuto };
+  return {
+    success: true,
+    move,
+    action: res?.action || { type: move.type },
+    visitedNobles: res?.visitedNobles || [],
+    autoReturnAction: autoReturnRes?.action || null,
+    autoModeEnabled,
+    wasAlreadyAuto,
+  };
 }

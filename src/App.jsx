@@ -22,6 +22,13 @@ import {
   Users,
   Sparkles,
   Play,
+  Bot,
+  BookOpen,
+  Cpu,
+  User,
+  Clock,
+  Radio,
+  Trash2,
 } from 'lucide-react';
 import {
   SplendorEmblem,
@@ -78,6 +85,9 @@ import { SetupPortraitCard } from './components/SetupPortraitCard';
 import { SetupRenaissanceBackdrop } from './components/SetupRenaissanceBackdrop';
 import { VictoryModal } from './components/VictoryModal';
 import { PartyQrModal } from './components/PartyQrModal';
+import { CommentaryTicker } from './components/CommentaryTicker';
+import { McpConnectDrawer } from './components/McpConnectDrawer';
+import { ReplayModal } from './components/ReplayModal';
 import { buildVictoryDemoState } from './utils/victoryTally';
 import {
   shouldAcceptStateUpdate,
@@ -313,6 +323,18 @@ export default function App() {
   const [showPartyQrModal, setShowPartyQrModal] = useState(false);
   const [isCastReceiver] = useState(initialRoute.isCastReceiver);
   const [castConnected, setCastConnected] = useState(() => getAndroidBridge().isCastConnected());
+
+  // MCP AI Agent Match, Live Commentary & Replay Archive state
+  const [showReplayModal, setShowReplayModal] = useState(false);
+  const [replayInitialMatchId, setReplayInitialMatchId] = useState(null);
+  const [showMcpDrawer, setShowMcpDrawer] = useState(false);
+  const [mcpRoomInfo, setMcpRoomInfo] = useState(null);
+  const [agentTimeoutMs, setAgentTimeoutMs] = useState(60000);
+  const [agentSeats, setAgentSeats] = useState([
+    { seatType: 'human', name: '' },
+    { seatType: 'mcp-agent', name: '에이전트 알파' },
+    { seatType: 'builtin-ai', name: '로렌초 (AI)' },
+  ]);
 
   // Dynamic tabletop FX state
   const [flyingChips, setFlyingChips] = useState([]);
@@ -569,7 +591,7 @@ export default function App() {
         viewModeRef.current === 'sandbox'
           ? `sandbox:${sandboxRoomIdRef.current}`
           : partyRoomCodeRef.current &&
-              (viewModeRef.current === 'tv' || viewModeRef.current === 'player')
+              (viewModeRef.current === 'tv' || viewModeRef.current === 'player' || viewModeRef.current === 'agent')
             ? `party:${partyRoomCodeRef.current}`
             : null;
       const guard = shouldAcceptStateUpdate(prev, state, {
@@ -935,6 +957,19 @@ export default function App() {
           playerId: playerIdRef.current,
           roomId: sandboxRoomIdRef.current,
         });
+      } else if (mode === 'agent' && activePartyCode) {
+        const prevPlayers = prevStateRef.current?.players || [];
+        const wasJoined = prevPlayers.some((p) => p.id === playerIdRef.current && !p.isAi && p.seatType !== 'mcp-agent');
+        if (wasJoined) {
+          const clean = (playerNameRef.current || '').trim() || '베네치아 상인';
+          socket.emit('join-party-room', {
+            roomCode: activePartyCode,
+            playerId: playerIdRef.current,
+            name: clean,
+          });
+        } else {
+          socket.emit('register-tv', { roomCode: activePartyCode });
+        }
       } else if (mode === 'player') {
         const prevPlayers = prevStateRef.current?.players || [];
         const wasJoined = prevPlayers.some((p) => p.id === playerIdRef.current);
@@ -953,12 +988,42 @@ export default function App() {
       }
     };
 
+    const onAgentRoomCreated = (info) => {
+      if (!info?.roomCode) return;
+      const normalized = normalizeClientRoomCode(info.roomCode);
+      if (normalized) {
+        partyRoomCodeRef.current = normalized;
+        setPartyRoomCode(normalized);
+        setJoinRoomInput(normalized);
+      }
+      setMcpRoomInfo(info);
+      setShowMcpDrawer(true);
+    };
+
+    const onRoomMcpInfo = (info) => {
+      if (!info?.roomCode) return;
+      setMcpRoomInfo(info);
+    };
+
+    const onCommentaryEvent = (entry) => {
+      if (!entry?.id) return;
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const list = Array.isArray(prev.commentary) ? prev.commentary : [];
+        if (list.some((c) => c.id === entry.id)) return prev;
+        return { ...prev, commentary: [...list.slice(-14), entry] };
+      });
+    };
+
     socket.on('state-update', onStateUpdate);
     socket.on('error-message', onErrorMessage);
     socket.on('turn-timeout', onTurnTimeout);
     socket.on('sandbox-session-missing', onSandboxSessionMissing);
     socket.on('party-room-created', onPartyRoomCreated);
     socket.on('party-room-missing', onPartyRoomMissing);
+    socket.on('agent-room-created', onAgentRoomCreated);
+    socket.on('room-mcp-info', onRoomMcpInfo);
+    socket.on('commentary-event', onCommentaryEvent);
     socket.on('connect', onConnect);
 
     const timers = fxTimersRef.current;
@@ -969,6 +1034,9 @@ export default function App() {
       socket.off('sandbox-session-missing', onSandboxSessionMissing);
       socket.off('party-room-created', onPartyRoomCreated);
       socket.off('party-room-missing', onPartyRoomMissing);
+      socket.off('agent-room-created', onAgentRoomCreated);
+      socket.off('room-mcp-info', onRoomMcpInfo);
+      socket.off('commentary-event', onCommentaryEvent);
       socket.off('connect', onConnect);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (actionPendingTimerRef.current) clearTimeout(actionPendingTimerRef.current);
@@ -984,7 +1052,7 @@ export default function App() {
       clearTimeout(spotlightRestTimerRef.current);
       spotlightRestTimerRef.current = null;
     }
-    if (viewMode !== 'selector' || setupTab === 'local') {
+    if (viewMode !== 'selector' || setupTab === 'local' || setupTab === 'mcp') {
       return undefined;
     }
 
@@ -1166,12 +1234,98 @@ export default function App() {
     setPartyRoomCode('');
     setJoinRoomInput('');
     setShowPartyQrModal(false);
+    setShowMcpDrawer(false);
+    setMcpRoomInfo(null);
     setSelectedGems([]);
     setReturnSelection({ ...EMPTY_RETURN_SELECTION });
     setInspectCard(null);
     setGameState(null);
     prevStateRef.current = null;
     setViewMode('selector');
+  };
+
+  // Mixed Human · MCP AI Agent · Built-in AI Room Creation
+  const handleUpdateAgentSeat = (idx, patch) => {
+    setAgentSeats((prev) =>
+      prev.map((seat, i) => {
+        if (i !== idx) return seat;
+        const nextType = patch.seatType ?? seat.seatType;
+        let nextName = patch.name !== undefined ? patch.name : seat.name;
+        if (patch.seatType && patch.seatType !== seat.seatType) {
+          if (nextType === 'human') nextName = '';
+          else if (nextType === 'mcp-agent') nextName = `에이전트 ${idx + 1}`;
+          else if (nextType === 'builtin-ai') {
+            const aiPool = ['로렌초 (AI)', '베아트리체 (AI)', '코시모 (AI)', '이사벨라 (AI)'];
+            nextName = aiPool[idx % aiPool.length];
+          }
+        }
+        return { ...seat, ...patch, seatType: nextType, name: nextName };
+      })
+    );
+  };
+
+  const handleAddAgentSeat = () => {
+    setAgentSeats((prev) => {
+      if (prev.length >= 4) return prev;
+      return [...prev, { seatType: 'mcp-agent', name: `에이전트 ${prev.length + 1}` }];
+    });
+  };
+
+  const handleRemoveAgentSeat = (idx) => {
+    setAgentSeats((prev) => (prev.length <= 2 ? prev : prev.filter((_, i) => i !== idx)));
+  };
+
+  const handleCreateAgentRoom = () => {
+    const cleanName = playerName.trim() || '베네치아 상인';
+    safeStorageSet('local', 'splendor_player_name', cleanName);
+    clearPendingAction();
+    pendingExplicitResetRef.current = true;
+    partyRoomCodeRef.current = '';
+    setPartyRoomCode('');
+    setJoinRoomInput('');
+    setMcpRoomInfo(null);
+    setGameState(null);
+    prevStateRef.current = null;
+    setSelectedGems([]);
+    setReturnSelection({ ...EMPTY_RETURN_SELECTION });
+    setInspectCard(null);
+
+    let assignedHostHuman = false;
+    const preparedSeats = agentSeats.map((s, idx) => {
+      if (s.seatType === 'human' && !assignedHostHuman) {
+        assignedHostHuman = true;
+        return {
+          seatType: 'human',
+          name: (s.name || '').trim() || cleanName,
+          playerId,
+        };
+      }
+      return {
+        seatType: s.seatType,
+        name: (s.name || '').trim() || (s.seatType === 'mcp-agent' ? `에이전트 ${idx + 1}` : `상인 ${idx + 1}`),
+      };
+    });
+
+    setViewMode('agent');
+    socket.emit('create-agent-room', {
+      playerId,
+      name: cleanName,
+      seats: preparedSeats,
+      agentTurnDurationMs: agentTimeoutMs,
+      autoStart: false,
+    });
+  };
+
+  const handleOpenMcpDrawer = () => {
+    if (activeRoomCode && gameState?.hostId === playerId) {
+      socket.emit('get-room-mcp-info', { roomCode: activeRoomCode, playerId });
+    }
+    setShowMcpDrawer(true);
+  };
+
+  const handleOpenReplayArchive = (matchId = null) => {
+    setReplayInitialMatchId(matchId);
+    setShowReplayModal(true);
   };
 
   // Support ?autostart=1 directly for verification & instant play
@@ -1236,7 +1390,7 @@ export default function App() {
         return;
       }
 
-      if (viewMode === 'selector' && setupTab !== 'local' && tag !== 'BUTTON') {
+      if (viewMode === 'selector' && setupTab !== 'local' && setupTab !== 'mcp' && !showReplayModal && tag !== 'BUTTON') {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           launchSandboxGame(setupTab === 'spec' ? 'spec' : 'pve', setupCount);
@@ -1259,7 +1413,8 @@ export default function App() {
     !humanPlayer.requiresGemReturn;
 
   const dockMerchant =
-    (viewMode === 'sandbox' && sandboxMode === 'pve' && humanPlayer) ||
+    ((viewMode === 'sandbox' && sandboxMode === 'pve' && humanPlayer) ||
+      (viewMode === 'agent' && humanPlayer)) ||
     players.find((p) => p.id === inspectedPlayerId) ||
     currentPlayer ||
     players[0] ||
@@ -1516,6 +1671,18 @@ export default function App() {
         <div className="setup-sound-corner-group">
           <button
             type="button"
+            className="setup-sound-corner-btn"
+            onClick={() => handleOpenReplayArchive(null)}
+            data-testid="open-replay-archive-btn"
+            aria-label="경기 기보 및 전략 복기 열기"
+            title="저장된 경기 기보 · AI 전략 복기"
+          >
+            <BookOpen size={15} />
+            <span>기보 · 복기</span>
+          </button>
+
+          <button
+            type="button"
             className={`setup-sound-corner-btn is-bgm ${bgmEnabled ? 'is-active' : ''}`}
             onClick={handleToggleBgm}
             data-bgm-toggle="true"
@@ -1583,6 +1750,16 @@ export default function App() {
               onClick={() => setSetupTab('spec')}
             >
               AI 관전
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={setupTab === 'mcp'}
+              className={`setup-tab-btn ${setupTab === 'mcp' ? 'is-active' : ''}`}
+              data-testid="setup-tab-mcp"
+              onClick={() => setSetupTab('mcp')}
+            >
+              MCP 에이전트
             </button>
             <button
               type="button"
@@ -1669,6 +1846,131 @@ export default function App() {
                   TV 보드 열기
                 </button>
               </div>
+            </div>
+          </section>
+        ) : setupTab === 'mcp' ? (
+          <section className="mcp-setup-grid" aria-label="MCP AI 에이전트 혼합 대국 설정" data-testid="mcp-setup-panel">
+            <div className="local-mode-card mcp-setup-card">
+              <div className="mcp-setup-card-head">
+                <div className="local-card-icon-row">
+                  <Bot size={36} color="#e2bd6d" aria-hidden="true" />
+                  <span className="local-cap-badge">인간 · MCP 에이전트 · 내장 AI 혼합</span>
+                </div>
+                <h3>좌석 구성 ({agentSeats.length} / 4인)</h3>
+                <p>
+                  각 좌석을 플레이어, 외부 MCP AI 에이전트, 내장 AI 중 원하는 조합으로 자유롭게 구성하세요.
+                </p>
+              </div>
+
+              <div className="mcp-builder-seats">
+                {agentSeats.map((seat, idx) => (
+                  <div key={`cfg-seat-${idx}`} className="mcp-builder-row">
+                    <span className="mcp-seat-idx numeric">{idx + 1}</span>
+                    <div className="mcp-seat-type-group" role="group" aria-label={`${idx + 1}번 좌석 유형`}>
+                      {[
+                        { id: 'human', label: '플레이어', Icon: User },
+                        { id: 'mcp-agent', label: 'MCP AI', Icon: Bot },
+                        { id: 'builtin-ai', label: '내장 AI', Icon: Cpu },
+                      ].map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`mcp-type-btn ${seat.seatType === id ? 'is-active' : ''}`}
+                          onClick={() => handleUpdateAgentSeat(idx, { seatType: id })}
+                        >
+                          <Icon size={13} aria-hidden="true" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      className="mcp-seat-name-input"
+                      maxLength={20}
+                      value={seat.seatType === 'human' && idx === 0 && !seat.name ? playerName : seat.name}
+                      onChange={(e) => {
+                        if (seat.seatType === 'human' && idx === 0) setPlayerName(e.target.value);
+                        handleUpdateAgentSeat(idx, { name: e.target.value });
+                      }}
+                      placeholder={seat.seatType === 'human' ? '플레이어 이름' : '에이전트 이름'}
+                      aria-label={`${idx + 1}번 좌석 이름`}
+                    />
+                    {agentSeats.length > 2 && (
+                      <button
+                        type="button"
+                        className="mcp-seat-remove-btn"
+                        onClick={() => handleRemoveAgentSeat(idx)}
+                        aria-label={`${idx + 1}번 좌석 제거`}
+                        title="좌석 제거"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {agentSeats.length < 4 && (
+                <button
+                  type="button"
+                  className="btn-gilded-secondary"
+                  style={{ padding: '9px 14px', fontSize: '0.88rem' }}
+                  onClick={handleAddAgentSeat}
+                >
+                  <Plus size={15} aria-hidden="true" /> 좌석 추가 (최대 4인)
+                </button>
+              )}
+            </div>
+
+            <div className="local-mode-card mcp-setup-card">
+              <div className="mcp-setup-card-head">
+                <div className="local-card-icon-row">
+                  <Radio size={36} color="#e2bd6d" aria-hidden="true" />
+                  <span className="local-cap-badge">/mcp Streamable HTTP · 전지적 중계 · 자동 기보</span>
+                </div>
+                <h3>에이전트 턴 제한 및 MCP 연결</h3>
+                <p>
+                  외부 AI 에이전트는 <code>/mcp</code> 엔드포인트로 규칙 스킬·합법 행동 조회 및 카드/보석 제어를 수행하며, 별도 중계 AI는 비공개 킵 카드까지 관찰해 화면 상단 자막으로 실시간 중계합니다.
+                </p>
+              </div>
+
+              <div className="mcp-timeout-block">
+                <span className="mcp-field-caption">
+                  <Clock size={13} aria-hidden="true" /> MCP 에이전트 턴 제한시간 (인간 좌석은 기본 30초)
+                </span>
+                <div className="mcp-timeout-options" role="group" aria-label="에이전트 턴 제한시간 선택">
+                  {[
+                    { ms: 30000, label: '30초' },
+                    { ms: 60000, label: '60초' },
+                    { ms: 90000, label: '90초' },
+                    { ms: 0, label: '무제한' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.ms}
+                      type="button"
+                      className={`mcp-type-btn ${agentTimeoutMs === opt.ms ? 'is-active' : ''}`}
+                      onClick={() => setAgentTimeoutMs(opt.ms)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mcp-feature-summary">
+                <span>• MCP 스킬 리소스 제공 (규칙 · 전략 · 중계 · 복기 가이드)</span>
+                <span>• 경기 종료 시 턴별 선택·사고 근거를 로컬 JSON 기보로 영구 저장</span>
+              </div>
+
+              <button
+                type="button"
+                className="btn-gilded-primary"
+                data-testid="create-agent-room-btn"
+                onClick={handleCreateAgentRoom}
+              >
+                <Bot size={18} aria-hidden="true" />
+                MCP 대전 방 생성 · 토큰 발급
+              </button>
             </div>
           </section>
         ) : (
@@ -1764,8 +2066,18 @@ export default function App() {
         <p className="setup-control-hint">
           {setupTab === 'local'
             ? 'TV 보드의 QR 코드를 스마트폰으로 스캔해 최대 4인 로컬 멀티플레이를 즐기세요'
-            : 'Enter · Space 바로 시작  ·  보석 3종 수집 · 개발 카드 구매 · 귀족 후원 15점 선취'}
+            : setupTab === 'mcp'
+              ? 'Streamable HTTP /mcp로 AI 에이전트와 중계 AI를 연결하고, 경기 후 기보 복기로 전략을 고도화하세요'
+              : 'Enter · Space 바로 시작  ·  보석 3종 수집 · 개발 카드 구매 · 귀족 후원 15점 선취'}
         </p>
+
+        {showReplayModal && (
+          <ReplayModal
+            apiOrigin={SERVER_ORIGIN}
+            initialMatchId={replayInitialMatchId}
+            onClose={() => setShowReplayModal(false)}
+          />
+        )}
       </main>
     );
   }
@@ -2339,7 +2651,10 @@ export default function App() {
     );
   }
 
-  const interactiveBoard = viewMode === 'sandbox' && sandboxMode === 'pve' && isHumanTurn;
+  const canInspectTabletop = viewMode === 'sandbox' || viewMode === 'agent';
+  const interactiveBoard =
+    (viewMode === 'sandbox' && sandboxMode === 'pve' && isHumanTurn) ||
+    (viewMode === 'agent' && isHumanTurn);
   const dockGemTotal = dockMerchant
     ? Object.values(dockMerchant.gems || {}).reduce((a, b) => a + b, 0)
     : 0;
@@ -2359,6 +2674,33 @@ export default function App() {
         banner={fxBanner}
         turnTransition={turnTransition}
       />
+
+      {/* Live Omniscient AI Broadcast Commentary Ribbon (only renders when commentary exists) */}
+      <CommentaryTicker commentary={gameState.commentary || []} />
+
+      {/* Agent Room Lobby Floating Control Strip (before host clicks Start) */}
+      {viewMode === 'agent' && gameState.status === 'lobby' && (
+        <div className="agent-lobby-strip" data-testid="agent-lobby-strip">
+          <span>
+            <Bot size={14} aria-hidden="true" /> MCP 방 <strong className="numeric">{activeRoomCode}</strong> 대기 중
+          </span>
+          <button
+            type="button"
+            className="mcp-copy-btn is-sm"
+            onClick={handleOpenMcpDrawer}
+          >
+            연결 토큰 보기
+          </button>
+          <button
+            type="button"
+            className="floating-confirm-btn"
+            style={{ padding: '5px 12px', fontSize: '0.8rem' }}
+            onClick={handleStartPartyGame}
+          >
+            <Play size={13} aria-hidden="true" /> 대전 시작
+          </button>
+        </div>
+      )}
 
       {viewMode === 'tv' && activeRoomCode && (
         <div className="tv-room-code-badge" data-testid="tv-room-code-badge">
@@ -2427,9 +2769,9 @@ export default function App() {
                     affordable={affordable}
                     isFocused={isFocused}
                     isNew={isNew}
-                    interactive={viewMode === 'sandbox'}
+                    interactive={canInspectTabletop}
                     onClick={
-                      viewMode === 'sandbox'
+                      canInspectTabletop
                         ? () => handleInspectCard(card, false)
                         : undefined
                     }
@@ -2586,11 +2928,11 @@ export default function App() {
         {/* Dock Left: Merchant Portrait & Prestige Medal */}
         {dockMerchant ? (
           <div className="dock-merchant-identity">
-            {viewMode === 'sandbox' &&
-              sandboxMode === 'pve' &&
+            {((viewMode === 'sandbox' && sandboxMode === 'pve') || viewMode === 'agent') &&
               gameState.status === 'playing' &&
               dockIsCurrent &&
-              !dockMerchant.isAi && (
+              !dockMerchant.isAi &&
+              dockMerchant.seatType !== 'mcp-agent' && (
                 <PortraitTurnBanner
                   key={`your-turn-${gameState.turnSequence ?? 0}`}
                   turnSequence={gameState.turnSequence}
@@ -2753,9 +3095,9 @@ export default function App() {
                 card={rCard}
                 compact
                 affordable={canBuyRes}
-                interactive={viewMode === 'sandbox' && rCard.id !== 'secret'}
+                interactive={canInspectTabletop && rCard.id !== 'secret'}
                 onClick={
-                  viewMode === 'sandbox' && rCard.id !== 'secret'
+                  canInspectTabletop && rCard.id !== 'secret'
                     ? () => handleInspectCard(rCard, true)
                     : undefined
                 }
@@ -2824,6 +3166,19 @@ export default function App() {
             <ScrollText size={18} />
           </button>
 
+          {(viewMode === 'agent' || mcpRoomInfo) && (
+            <button
+              type="button"
+              className={`dock-icon-btn ${showMcpDrawer ? 'is-active' : ''}`}
+              onClick={handleOpenMcpDrawer}
+              data-testid="dock-mcp-btn"
+              title="MCP AI 에이전트 · 중계 연결 토큰"
+              aria-label="MCP 연결 정보 열기"
+            >
+              <Bot size={18} />
+            </button>
+          )}
+
           {!isCastReceiver && (
             <>
               {confirmRestart ? (
@@ -2876,8 +3231,12 @@ export default function App() {
                   setInspectCard(null);
                   setShowChronicle(false);
                   setConfirmRestart(false);
+                  setShowMcpDrawer(false);
+                  setMcpRoomInfo(null);
                   if (viewMode === 'sandbox') {
                     socket.emit('leave-sandbox');
+                  } else if (viewMode === 'agent' || partyRoomCodeRef.current) {
+                    socket.emit('leave-party-room');
                   }
                   partyRoomCodeRef.current = '';
                   setPartyRoomCode('');
@@ -2967,6 +3326,8 @@ export default function App() {
           players={players}
           myId={playerId}
           muted={muted}
+          lastSavedMatchId={gameState.lastSavedMatchId}
+          onOpenReplay={(mid) => handleOpenReplayArchive(mid)}
           onRestart={() => {
             if (gameState.roomId === 'victory_demo') {
               launchSandboxGame('pve', 3);
@@ -2981,12 +3342,37 @@ export default function App() {
           }}
           onReturnHome={() => {
             if (gameState.roomId !== 'victory_demo') {
-              socket.emit('leave-sandbox');
+              socket.emit(viewMode === 'agent' ? 'leave-party-room' : 'leave-sandbox', { playerId });
             }
+            partyRoomCodeRef.current = '';
+            setPartyRoomCode('');
+            setMcpRoomInfo(null);
+            setShowMcpDrawer(false);
             prevStateRef.current = null;
             setGameState(null);
             setViewMode('selector');
           }}
+        />
+      )}
+
+      {/* MCP AI AGENT & COMMENTATOR CONNECTION DRAWER */}
+      {showMcpDrawer && mcpRoomInfo && (
+        <McpConnectDrawer
+          mcpInfo={mcpRoomInfo}
+          players={players}
+          shareOrigin={shareOrigin}
+          gameStatus={gameState.status}
+          onStartMatch={handleStartPartyGame}
+          onClose={() => setShowMcpDrawer(false)}
+        />
+      )}
+
+      {/* MATCH REPLAY & STRATEGIC ANALYSIS MODAL */}
+      {showReplayModal && (
+        <ReplayModal
+          apiOrigin={SERVER_ORIGIN}
+          initialMatchId={replayInitialMatchId}
+          onClose={() => setShowReplayModal(false)}
         />
       )}
     </div>

@@ -7,12 +7,23 @@ import { fileURLToPath } from 'url';
 import { SplendorGame } from './game.js';
 import { executeAutoMove } from './autoMove.js';
 import { RoomManager, LOCAL_ROOM_ID, canResetRoom } from './roomManager.js';
+import {
+  ReplayStore,
+  createMatchRecorder,
+  capturePreActionContext,
+  recordTurnAction,
+  finalizeMatchRecord,
+  analyzeMatchReplay,
+  isValidMatchId,
+} from './replayStore.js';
+import { createMcpExpressRouter } from './mcpServer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', 1);
+app.use(express.json({ limit: '256kb' }));
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
 const httpServer = createServer(app);
@@ -26,6 +37,7 @@ const io = new Server(httpServer, {
 
 const PORT = process.env.PORT || 3000;
 const roomManager = new RoomManager();
+const replayStore = new ReplayStore();
 
 // Kubernetes liveness & readiness probes
 app.get('/healthz', (_req, res) => {
@@ -43,6 +55,44 @@ app.get('/readyz', (_req, res) => {
     activeRooms: roomManager.rooms.size,
     uptimeSec: Math.round(process.uptime()),
   });
+});
+
+// Read-only Replay Archive REST API for the Web Replay Viewer
+app.get('/api/replays', (req, res) => {
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+  const mode = typeof req.query.mode === 'string' && req.query.mode.trim() ? req.query.mode.trim() : null;
+  res.status(200).json({
+    ok: true,
+    replays: replayStore.listMatches({ limit, mode }),
+  });
+});
+
+app.get('/api/replays/:matchId', (req, res) => {
+  const { matchId } = req.params;
+  if (!isValidMatchId(matchId)) {
+    res.status(400).json({ ok: false, error: 'invalid-match-id' });
+    return;
+  }
+  const replay = replayStore.getMatch(matchId);
+  if (!replay) {
+    res.status(404).json({ ok: false, error: 'replay-not-found' });
+    return;
+  }
+  res.status(200).json({ ok: true, replay });
+});
+
+app.get('/api/replays/:matchId/analysis', (req, res) => {
+  const { matchId } = req.params;
+  if (!isValidMatchId(matchId)) {
+    res.status(400).json({ ok: false, error: 'invalid-match-id' });
+    return;
+  }
+  const replay = replayStore.getMatch(matchId);
+  if (!replay) {
+    res.status(404).json({ ok: false, error: 'replay-not-found' });
+    return;
+  }
+  res.status(200).json({ ok: true, analysis: analyzeMatchReplay(replay) });
 });
 
 // Helper to get local IP address
@@ -68,6 +118,7 @@ function getMaskedState(room, playerId = null) {
   const state = {
     roomId: room.id,
     roomKind: room.kind,
+    roomMode: room.mode || room.kind,
     roomCode: room.roomCode || null,
     hostId: room.hostId || null,
     maxPlayers: room.maxPlayers || 4,
@@ -76,6 +127,7 @@ function getMaskedState(room, playerId = null) {
     currentPlayerIndex: game.currentPlayerIndex,
     turnSequence: game.turnSequence,
     turnDurationMs: game.turnDurationMs,
+    agentTurnDurationMs: game.agentTurnDurationMs ?? 60000,
     turnStartedAt: game.turnStartedAt,
     turnDeadlineAt: game.turnDeadlineAt,
     serverNow: Date.now(),
@@ -88,6 +140,8 @@ function getMaskedState(room, playerId = null) {
     },
     gems: game.gems,
     logs: game.logs,
+    commentary: (room.commentary || []).slice(-15),
+    lastSavedMatchId: room.lastSavedMatchId || null,
     winner: game.winner,
     focusMap: game.focusMap || {},
     players: game.players.map(p => ({
@@ -100,6 +154,8 @@ function getMaskedState(room, playerId = null) {
       requiresGemReturn: p.requiresGemReturn,
       autoMode: Boolean(p.autoMode),
       isAi: p.isAi,
+      seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
+      agentMeta: p.agentMeta || null,
       aiActive: p.aiActive,
       // Hide reserved card details if this is not the owning player and not sandbox
       reserved: (playerId === 'sandbox' || p.id === playerId)
@@ -112,6 +168,74 @@ function getMaskedState(room, playerId = null) {
     port: PORT
   };
   return state;
+}
+
+function persistReplayIfFinished(room) {
+  if (!room || room.game.status !== 'finished') return;
+  if (!room.matchRecorder || room.matchRecorder.saved) return;
+  try {
+    finalizeMatchRecord(room.matchRecorder, room);
+    replayStore.saveMatch(room.matchRecorder);
+    room.matchRecorder.saved = true;
+    room.lastSavedMatchId = room.matchRecorder.matchId;
+  } catch (err) {
+    console.error('Failed to persist replay JSON:', err?.message || err);
+  }
+}
+
+function executeRecordedAction(room, actorId, actionFn, { rationale = null, wasTimeoutAuto = false } = {}) {
+  if (!room?.game) return { success: false, reason: 'Room not found' };
+  if (!room.matchRecorder && room.game.status === 'playing') {
+    room.matchRecorder = createMatchRecorder(room);
+  }
+  const preCtx = capturePreActionContext(room.game, actorId);
+  const res = actionFn();
+  if (res && res.success) {
+    recordTurnAction(room.matchRecorder, room.game, preCtx, {
+      actorId,
+      action: res.action,
+      rationale,
+      wasTimeoutAuto,
+      visitedNobles: res.visitedNobles || [],
+    });
+    persistReplayIfFinished(room);
+    broadcastRoomState(room);
+  }
+  return res;
+}
+
+function emitCommentaryToRoom(room, entry) {
+  if (!room || !entry) return;
+  if (room.kind === 'sandbox') {
+    io.to(room.id).emit('commentary-event', entry);
+    return;
+  }
+  const tvChannel = room.kind === 'party' ? `party-tv:${room.id}` : 'tv';
+  io.to(tvChannel).emit('commentary-event', entry);
+  for (const [, session] of room.sessions.entries()) {
+    if (session.socketId) {
+      io.to(session.socketId).emit('commentary-event', entry);
+    }
+  }
+}
+
+function buildHostMcpInfo(room) {
+  return {
+    roomCode: room.roomCode,
+    roomId: room.id,
+    agentTurnDurationMs: room.game.agentTurnDurationMs ?? 60000,
+    hostToken: room.hostToken,
+    commentatorToken: room.commentatorToken,
+    seats: room.game.players.map((p, seatIndex) => ({
+      seatIndex,
+      playerId: p.id,
+      name: p.name,
+      seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
+      connected: p.seatType === 'mcp-agent' ? Boolean(p.agentMeta?.connected) : true,
+      agentMeta: p.agentMeta || null,
+      token: room.seatTokens.get(p.id) || null,
+    })),
+  };
 }
 
 function getRoomSocketCount(roomId) {
@@ -202,8 +326,9 @@ function scheduleRoomTimers(room) {
   const expectedPlayerId = currentPlayer.id;
   const turnKey = `${expectedSeq}:${expectedPlayerId}:${currentPlayer.requiresGemReturn ? 'ret' : 'act'}`;
 
-  // 1. Schedule AI move if active merchant is an AI
-  if (currentPlayer.isAi) {
+  // 1. Schedule built-in heuristic AI move ONLY for builtin-ai seats (never MCP external agents)
+  const isBuiltinAi = Boolean(currentPlayer.isAi && currentPlayer.seatType !== 'mcp-agent');
+  if (isBuiltinAi) {
     if (room.scheduledAiKey !== turnKey) {
       roomManager.clearAiTimer(room);
       room.scheduledAiKey = turnKey;
@@ -219,7 +344,18 @@ function scheduleRoomTimers(room) {
         ) {
           return;
         }
-        executeAutoMove(room.game, expectedPlayerId, { isTimeout: false });
+        if (!room.matchRecorder) room.matchRecorder = createMatchRecorder(room);
+        const preCtx = capturePreActionContext(room.game, expectedPlayerId);
+        const autoRes = executeAutoMove(room.game, expectedPlayerId, { isTimeout: false });
+        if (autoRes?.success) {
+          recordTurnAction(room.matchRecorder, room.game, preCtx, {
+            actorId: expectedPlayerId,
+            action: autoRes.action,
+            wasTimeoutAuto: false,
+            visitedNobles: autoRes.visitedNobles || [],
+          });
+          persistReplayIfFinished(room);
+        }
         broadcastRoomState(room);
       }, 1500);
     }
@@ -227,15 +363,17 @@ function scheduleRoomTimers(room) {
     roomManager.clearAiTimer(room);
   }
 
-  // 2. Schedule authoritative turn deadline (30s normal / 10s AUTO mode)
-  const timeoutKey = `${expectedSeq}:${expectedPlayerId}:${game.turnDeadlineAt || 0}`;
+  // 2. Schedule authoritative turn deadline (skipped when unlimited: turnDeadlineAt === null)
+  if (typeof game.turnDeadlineAt !== 'number') {
+    roomManager.clearTimeoutTimer(room);
+    return;
+  }
+
+  const timeoutKey = `${expectedSeq}:${expectedPlayerId}:${game.turnDeadlineAt}`;
   if (room.scheduledTimeoutKey !== timeoutKey) {
     roomManager.clearTimeoutTimer(room);
     room.scheduledTimeoutKey = timeoutKey;
-    const remainingMs = Math.max(
-      120,
-      (game.turnDeadlineAt || Date.now() + game.turnDurationMs) - Date.now()
-    );
+    const remainingMs = Math.max(120, game.turnDeadlineAt - Date.now());
     room.turnTimeoutTimer = setTimeout(() => {
       room.turnTimeoutTimer = null;
       room.scheduledTimeoutKey = null;
@@ -248,8 +386,17 @@ function scheduleRoomTimers(room) {
         return;
       }
       const actor = room.game.getCurrentPlayer();
+      if (!room.matchRecorder) room.matchRecorder = createMatchRecorder(room);
+      const preCtx = capturePreActionContext(room.game, expectedPlayerId);
       const result = executeAutoMove(room.game, expectedPlayerId, { isTimeout: true });
       if (result.success) {
+        recordTurnAction(room.matchRecorder, room.game, preCtx, {
+          actorId: expectedPlayerId,
+          action: result.action,
+          wasTimeoutAuto: true,
+          visitedNobles: result.visitedNobles || [],
+        });
+        persistReplayIfFinished(room);
         emitTimeoutToRoom(room, {
           playerId: expectedPlayerId,
           playerName: actor?.name || '',
@@ -267,11 +414,12 @@ function scheduleRoomTimers(room) {
 // Broadcast game state ONLY to clients belonging to this room
 function broadcastRoomState(room) {
   room.lastActivityAt = Date.now();
+  persistReplayIfFinished(room);
 
   if (room.kind === 'sandbox') {
     io.to(room.id).emit('state-update', getMaskedState(room, 'sandbox'));
   } else if (room.kind === 'party') {
-    // Party room: TV/Chromecast receives unprivileged board view; each phone receives its own private reserved cards
+    // Party / Agent room: TV/Chromecast & spectating hosts receive board view; each seated socket receives its private reserved cards
     io.to(`party-tv:${room.id}`).emit('state-update', getMaskedState(room, null));
     for (const [pId, session] of room.sessions.entries()) {
       if (session.socketId) {
@@ -288,8 +436,19 @@ function broadcastRoomState(room) {
     }
   }
 
+  roomManager.notifyTurnWaiters(room);
   scheduleRoomTimers(room);
 }
+
+// Mount embedded Streamable HTTP MCP Server at /mcp
+const mcpRouter = createMcpExpressRouter({
+  roomManager,
+  replayStore,
+  executeRecordedAction,
+  broadcastRoomState,
+  emitCommentary: emitCommentaryToRoom,
+});
+app.use('/mcp', mcpRouter);
 
 // Periodically prune long-idle abandoned sandbox & party rooms
 setInterval(() => {
@@ -373,6 +532,68 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack(payload);
     broadcastRoomState(created.room);
     console.log(`Party room created: ${created.room.id} by ${name || playerId}`);
+  });
+
+  // Create a mixed Human / MCP Agent / Built-in AI match room from the web UI
+  socket.on('create-agent-room', ({ playerId, name, seats, agentTurnDurationMs, autoStart = false } = {}, ack) => {
+    if (!playerId) return;
+    detachSocketFromSandbox(socket);
+    detachSocketFromPartyTv(socket);
+
+    const created = roomManager.createAgentRoom({
+      hostPlayerId: playerId,
+      hostName: name,
+      seats,
+      agentTurnDurationMs,
+      socketId: socket.id,
+    });
+    if (!created.ok) {
+      socket.emit('error-message', created.message || 'MCP 에이전트 방 생성에 실패했습니다.');
+      if (typeof ack === 'function') ack({ ok: false, message: created.message });
+      return;
+    }
+
+    const room = created.room;
+    socket.leave('tv');
+    socket.data.roomId = room.id;
+    socket.data.partyPlayerId = playerId;
+
+    const hostSeated = room.game.players.some((p) => p.id === playerId);
+    if (hostSeated) {
+      room.sessions.set(playerId, { name: (name || '').trim() || '베네치아 상인', socketId: socket.id });
+      socket.join(`player-${playerId}`);
+    } else {
+      const tvChannel = `party-tv:${room.id}`;
+      socket.join(tvChannel);
+      socket.data.partyTvChannel = tvChannel;
+    }
+
+    if (autoStart) {
+      roomManager.startPartyRoom(room.roomCode, playerId);
+    }
+
+    const mcpInfo = buildHostMcpInfo(room);
+    socket.emit('agent-room-created', mcpInfo);
+    if (typeof ack === 'function') ack({ ok: true, ...mcpInfo });
+    broadcastRoomState(room);
+    console.log(`MCP Agent room created: ${room.id} (${room.game.players.length} seats)`);
+  });
+
+  // Host-only lookup for MCP seat tokens & commentator token (never leaks tokens to guests/spectators)
+  socket.on('get-room-mcp-info', ({ roomCode, playerId } = {}, ack) => {
+    const room = roomCode ? roomManager.getPartyRoomByCode(roomCode) : getActiveRoomForSocket(socket);
+    if (!room || room.kind !== 'party') {
+      if (typeof ack === 'function') ack({ ok: false, reason: 'room-not-found' });
+      return;
+    }
+    if (!room.hostId || !playerId || room.hostId !== playerId) {
+      socket.emit('error-message', '방장만 MCP 접속 토큰 정보를 조회할 수 있습니다.');
+      if (typeof ack === 'function') ack({ ok: false, reason: 'not-host' });
+      return;
+    }
+    const mcpInfo = buildHostMcpInfo(room);
+    socket.emit('room-mcp-info', mcpInfo);
+    if (typeof ack === 'function') ack({ ok: true, ...mcpInfo });
   });
 
   // Join or reconnect to a room-code party room (max 4 players: host + up to 3 guests)
@@ -556,6 +777,9 @@ io.on('connection', (socket) => {
     roomManager.clearTurnTimers(localRoom);
     const success = localRoom.game.start();
     if (success) {
+      localRoom.commentary = [];
+      localRoom.lastSavedMatchId = null;
+      localRoom.matchRecorder = createMatchRecorder(localRoom);
       broadcastRoomState(localRoom);
     } else {
       socket.emit('error-message', '게임을 시작하려면 2~4명의 상인이 필요합니다.');
@@ -579,10 +803,8 @@ io.on('connection', (socket) => {
       return;
     }
     room.game.disableAutoMode(playerId, { extendClock: false });
-    const res = room.game.takeThreeGems(playerId, colors);
-    if (res.success) {
-      broadcastRoomState(room);
-    } else {
+    const res = executeRecordedAction(room, playerId, () => room.game.takeThreeGems(playerId, colors));
+    if (!res.success) {
       emitActionRejection(socket, room, playerId, res.reason);
     }
   });
@@ -594,10 +816,8 @@ io.on('connection', (socket) => {
       return;
     }
     room.game.disableAutoMode(playerId, { extendClock: false });
-    const res = room.game.takeTwoGems(playerId, color);
-    if (res.success) {
-      broadcastRoomState(room);
-    } else {
+    const res = executeRecordedAction(room, playerId, () => room.game.takeTwoGems(playerId, color));
+    if (!res.success) {
       emitActionRejection(socket, room, playerId, res.reason);
     }
   });
@@ -609,10 +829,8 @@ io.on('connection', (socket) => {
       return;
     }
     room.game.disableAutoMode(playerId, { extendClock: false });
-    const res = room.game.reserveCard(playerId, cardId, tier);
-    if (res.success) {
-      broadcastRoomState(room);
-    } else {
+    const res = executeRecordedAction(room, playerId, () => room.game.reserveCard(playerId, cardId, tier));
+    if (!res.success) {
       emitActionRejection(socket, room, playerId, res.reason);
     }
   });
@@ -624,10 +842,8 @@ io.on('connection', (socket) => {
       return;
     }
     room.game.disableAutoMode(playerId, { extendClock: false });
-    const res = room.game.buyCard(playerId, cardId);
-    if (res.success) {
-      broadcastRoomState(room);
-    } else {
+    const res = executeRecordedAction(room, playerId, () => room.game.buyCard(playerId, cardId));
+    if (!res.success) {
       emitActionRejection(socket, room, playerId, res.reason);
     }
   });
@@ -653,10 +869,8 @@ io.on('connection', (socket) => {
       return;
     }
     room.game.disableAutoMode(playerId, { extendClock: false });
-    const res = room.game.returnGems(playerId, gemCounts);
-    if (res.success) {
-      broadcastRoomState(room);
-    } else {
+    const res = executeRecordedAction(room, playerId, () => room.game.returnGems(playerId, gemCounts));
+    if (!res.success) {
       emitActionRejection(socket, room, playerId, res.reason);
     }
   });
@@ -822,6 +1036,7 @@ async function startServer() {
     console.log(`Splendor Server is running (${isProd ? 'production' : 'development'})!`);
     console.log(`TV View: http://localhost:${PORT}`);
     console.log(`Mobile View: http://${LOCAL_IP}:${PORT}`);
+    console.log(`MCP Endpoint: http://localhost:${PORT}/mcp`);
     console.log(`=============================================`);
   });
 }

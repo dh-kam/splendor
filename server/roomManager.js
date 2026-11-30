@@ -1,9 +1,39 @@
-import { SplendorGame } from './game.js';
+import crypto from 'crypto';
+import { SplendorGame, DEFAULT_AGENT_TURN_DURATION_MS } from './game.js';
+import { createMatchRecorder } from './replayStore.js';
 
 export const LOCAL_ROOM_ID = 'local-table';
 export const MAX_PARTY_PLAYERS = 4;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PARTY_AI_NAMES = ['로렌초 (AI)', '베아트리체 (AI)', '코시모 (AI)'];
+const AGENT_DEFAULT_NAMES = ['에이전트 알파', '에이전트 베타', '에이전트 감마', '에이전트 델타'];
+const VALID_COMMENTARY_TONES = new Set(['normal', 'hype', 'analysis', 'turning-point']);
+
+export function generateOpaqueToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+export function constantTimeTokenEqual(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string') return false;
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function sanitizeDisplayText(raw, maxLen = 40) {
+  if (typeof raw !== 'string') return '';
+  let cleaned = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    cleaned += code < 32 || code === 127 ? ' ' : raw[i];
+  }
+  return cleaned
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
 
 /**
  * Normalizes a user- or URL-supplied room code to an unambiguous uppercase string.
@@ -86,15 +116,26 @@ export class RoomManager {
   ensureRoom(roomId, kind = 'sandbox', meta = {}) {
     let room = this.rooms.get(roomId);
     if (!room) {
+      const game = new SplendorGame();
+      if (meta.agentTurnDurationMs !== undefined) {
+        game.agentTurnDurationMs = meta.agentTurnDurationMs;
+      }
       room = {
         id: roomId,
         kind, // 'local' | 'sandbox' | 'party'
-        mode: kind === 'local' ? 'local' : kind === 'party' ? 'party' : 'pve',
+        mode: meta.mode || (kind === 'local' ? 'local' : kind === 'party' ? 'party' : 'pve'),
         roomCode: meta.roomCode || null,
         hostId: meta.hostId || null,
+        hostToken: generateOpaqueToken(),
+        commentatorToken: generateOpaqueToken(),
+        seatTokens: new Map(), // playerId -> opaque token
         maxPlayers: meta.maxPlayers || MAX_PARTY_PLAYERS,
-        game: new SplendorGame(),
+        game,
         sessions: new Map(), // playerId -> { name, socketId }
+        commentary: [], // live broadcast commentary items (capped at 80)
+        matchRecorder: null,
+        lastSavedMatchId: null,
+        turnWaiters: new Set(),
         aiTurnTimer: null,
         scheduledAiKey: null,
         turnTimeoutTimer: null,
@@ -259,8 +300,295 @@ export class RoomManager {
         message: '게임을 시작하려면 최소 2명(최대 4명)의 상인이 필요합니다.',
       };
     }
+    room.commentary = [];
+    room.lastSavedMatchId = null;
+    room.matchRecorder = createMatchRecorder(room);
     room.lastActivityAt = Date.now();
+    this.notifyTurnWaiters(room);
     return { ok: true, room };
+  }
+
+  /**
+   * Creates a mixed Human / MCP AI Agent / Built-in AI room with per-seat tokens and a commentator token.
+   */
+  createAgentRoom({
+    hostPlayerId = null,
+    hostName = '',
+    seats = null,
+    agentTurnDurationMs = DEFAULT_AGENT_TURN_DURATION_MS,
+    socketId = null,
+    roomCode = null,
+  } = {}) {
+    const cleanCode = normalizeRoomCode(roomCode) || generateRoomCode(new Set(this.rooms.keys()));
+    const roomId = `party:${cleanCode}`;
+    const existing = this.getRoom(roomId);
+    if (existing) {
+      this.clearTurnTimers(existing);
+      this.clearIdlePauseTimer(existing);
+      this.rooms.delete(roomId);
+    }
+
+    const parsedDuration =
+      agentTurnDurationMs === 0
+        ? 0
+        : Math.min(600000, Math.max(10000, Number(agentTurnDurationMs) || DEFAULT_AGENT_TURN_DURATION_MS));
+
+    const defaultSeats = [
+      { seatType: hostPlayerId ? 'human' : 'mcp-agent', name: hostName || '베네치아 상인', playerId: hostPlayerId || undefined },
+      { seatType: 'mcp-agent', name: AGENT_DEFAULT_NAMES[0] },
+      { seatType: 'builtin-ai', name: PARTY_AI_NAMES[0] },
+    ];
+    const requestedSeats = Array.isArray(seats) && seats.length >= 2 && seats.length <= 4 ? seats : defaultSeats;
+
+    const room = this.ensureRoom(roomId, 'party', {
+      mode: 'agent',
+      roomCode: cleanCode,
+      hostId: hostPlayerId || null,
+      maxPlayers: requestedSeats.length,
+      agentTurnDurationMs: parsedDuration,
+    });
+
+    const seatSummary = [];
+    let aiIdx = 0;
+    let agentIdx = 0;
+
+    requestedSeats.forEach((seat, idx) => {
+      const rawType = seat?.seatType;
+      const seatType =
+        rawType === 'mcp-agent' || rawType === 'builtin-ai' || rawType === 'human'
+          ? rawType
+          : 'mcp-agent';
+
+      let pid = seat?.playerId;
+      if (!pid) {
+        if (seatType === 'human' && idx === 0 && hostPlayerId) {
+          pid = hostPlayerId;
+        } else if (seatType === 'mcp-agent') {
+          pid = `agent_${idx + 1}_${crypto.randomBytes(2).toString('hex')}`;
+        } else if (seatType === 'builtin-ai') {
+          pid = `ai_${idx + 1}_${crypto.randomBytes(2).toString('hex')}`;
+        } else {
+          pid = `human_${idx + 1}_${crypto.randomBytes(2).toString('hex')}`;
+        }
+      }
+
+      let name = sanitizeDisplayText(seat?.name, 24);
+      if (!name) {
+        if (seatType === 'human') name = sanitizeDisplayText(hostName, 24) || `상인 ${idx + 1}`;
+        else if (seatType === 'mcp-agent') {
+          name = AGENT_DEFAULT_NAMES[agentIdx % AGENT_DEFAULT_NAMES.length];
+          agentIdx += 1;
+        } else {
+          name = PARTY_AI_NAMES[aiIdx % PARTY_AI_NAMES.length];
+          aiIdx += 1;
+        }
+      }
+
+      room.game.addPlayer(pid, name, {
+        seatType,
+        isAi: seatType === 'builtin-ai',
+        agentMeta:
+          seatType === 'mcp-agent'
+            ? { model: null, clientName: null, connected: false, connectedAt: null }
+            : null,
+      });
+
+      let seatToken = null;
+      if (seatType === 'mcp-agent' || (seatType === 'human' && pid === hostPlayerId)) {
+        seatToken = generateOpaqueToken();
+        room.seatTokens.set(pid, seatToken);
+      }
+
+      if (seatType === 'human' && pid === hostPlayerId && socketId) {
+        room.sessions.set(pid, { name, socketId });
+      }
+
+      seatSummary.push({
+        seatIndex: idx,
+        playerId: pid,
+        name,
+        seatType,
+        token: seatToken,
+      });
+    });
+
+    room.lastActivityAt = Date.now();
+    return {
+      ok: true,
+      room,
+      roomCode: cleanCode,
+      hostToken: room.hostToken,
+      commentatorToken: room.commentatorToken,
+      agentTurnDurationMs: parsedDuration,
+      seats: seatSummary,
+    };
+  }
+
+  /**
+   * Authenticates an opaque bearer/tool token against a room's seat tokens, host token, or commentator token.
+   */
+  verifyRoomToken(room, token) {
+    if (!room || typeof token !== 'string' || !token.trim()) {
+      return { valid: false, role: null, playerId: null };
+    }
+    const clean = token.trim();
+    if (constantTimeTokenEqual(clean, room.commentatorToken)) {
+      return { valid: true, role: 'commentator', playerId: null };
+    }
+    for (const [playerId, expected] of room.seatTokens.entries()) {
+      if (constantTimeTokenEqual(clean, expected)) {
+        return { valid: true, role: 'player', playerId };
+      }
+    }
+    if (constantTimeTokenEqual(clean, room.hostToken)) {
+      return { valid: true, role: 'host', playerId: room.hostId || null };
+    }
+    return { valid: false, role: null, playerId: null };
+  }
+
+  /**
+   * Connects/claims an MCP agent seat using its seat token and updates agent identity metadata.
+   */
+  joinAgentSeat(rawCode, { token, agentName = '', model = '', clientName = '' } = {}) {
+    const room = this.getPartyRoomByCode(rawCode);
+    if (!room) {
+      return { ok: false, reason: 'room-not-found', message: '해당 방 코드를 찾을 수 없습니다.' };
+    }
+    const auth = this.verifyRoomToken(room, token);
+    if (!auth.valid || auth.role !== 'player' || !auth.playerId) {
+      return { ok: false, reason: 'unauthorized', message: '유효하지 않은 좌석 토큰입니다.' };
+    }
+    const player = room.game.players.find((p) => p.id === auth.playerId);
+    if (!player) {
+      return { ok: false, reason: 'seat-not-found', message: '좌석을 찾을 수 없습니다.' };
+    }
+
+    const cleanName = sanitizeDisplayText(agentName, 24);
+    if (cleanName) {
+      player.name = cleanName;
+    }
+    player.agentMeta = {
+      model: sanitizeDisplayText(model, 48) || player.agentMeta?.model || null,
+      clientName: sanitizeDisplayText(clientName, 48) || player.agentMeta?.clientName || null,
+      connected: true,
+      connectedAt: Date.now(),
+    };
+    room.game.log(`MCP 에이전트 접속: ${player.name}${player.agentMeta.model ? ` (${player.agentMeta.model})` : ''}`);
+    room.lastActivityAt = Date.now();
+    this.notifyTurnWaiters(room);
+    return {
+      ok: true,
+      room,
+      playerId: player.id,
+      name: player.name,
+      seatType: player.seatType,
+      agentMeta: player.agentMeta,
+    };
+  }
+
+  /**
+   * Appends a validated live commentary message from the Omniscient Commentator Agent.
+   */
+  addCommentary(room, { author = 'AI 중계진', text = '', tone = 'normal', turnSequence = null } = {}) {
+    if (!room) return null;
+    const cleanText = sanitizeDisplayText(text, 280);
+    if (!cleanText) return null;
+    const cleanAuthor = sanitizeDisplayText(author, 28) || 'AI 중계진';
+    const cleanTone = VALID_COMMENTARY_TONES.has(tone) ? tone : 'normal';
+    const entry = {
+      id: `cmt_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      author: cleanAuthor,
+      text: cleanText,
+      tone: cleanTone,
+      turnSequence: turnSequence ?? room.game.turnSequence,
+    };
+    room.commentary.push(entry);
+    if (room.commentary.length > 80) {
+      room.commentary.shift();
+    }
+    room.lastActivityAt = Date.now();
+    return entry;
+  }
+
+  /**
+   * Wakes any pending MCP `wait_for_turn` promises whenever state changes in this room.
+   */
+  notifyTurnWaiters(room) {
+    if (!room || !room.turnWaiters || room.turnWaiters.size === 0) return;
+    for (const waiter of [...room.turnWaiters]) {
+      waiter.check();
+    }
+  }
+
+  /**
+   * Waits until it is `playerId`'s turn, the match finishes, or `timeoutMs` elapses.
+   */
+  waitForPlayerTurn(room, playerId, timeoutMs = 25000) {
+    const cleanTimeout = Math.min(30000, Math.max(500, Number(timeoutMs) || 25000));
+    const isReady = () => {
+      if (!room || !room.game) return 'room-closed';
+      if (room.game.status === 'finished') return 'finished';
+      if (room.game.status === 'playing' && room.game.getCurrentPlayer()?.id === playerId) {
+        return 'your-turn';
+      }
+      return null;
+    };
+
+    const immediate = isReady();
+    if (immediate) return Promise.resolve({ reason: immediate });
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const waiter = {
+        check: () => {
+          if (settled) return;
+          const r = isReady();
+          if (r) {
+            settled = true;
+            clearTimeout(timer);
+            room.turnWaiters.delete(waiter);
+            resolve({ reason: r });
+          }
+        },
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        room.turnWaiters.delete(waiter);
+        resolve({ reason: 'timeout' });
+      }, cleanTimeout);
+      room.turnWaiters.add(waiter);
+    });
+  }
+
+  /**
+   * Lists public summaries of active rooms (never exposes tokens or private reserved cards).
+   */
+  listPublicRooms() {
+    const result = [];
+    for (const room of this.rooms.values()) {
+      if (room.kind !== 'party' && room.kind !== 'local') continue;
+      result.push({
+        roomId: room.id,
+        roomCode: room.roomCode,
+        kind: room.kind,
+        mode: room.mode,
+        status: room.game.status,
+        playerCount: room.game.players.length,
+        maxPlayers: room.maxPlayers,
+        turnSequence: room.game.turnSequence,
+        agentTurnDurationMs: room.game.agentTurnDurationMs,
+        players: room.game.players.map((p) => ({
+          id: p.id,
+          name: p.name,
+          seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
+          points: p.points,
+          connected: p.seatType === 'mcp-agent' ? Boolean(p.agentMeta?.connected) : true,
+        })),
+      });
+    }
+    return result;
   }
 
   clearAiTimer(room) {
@@ -371,6 +699,9 @@ export class RoomManager {
     }
 
     game.start();
+    room.commentary = [];
+    room.lastSavedMatchId = null;
+    room.matchRecorder = createMatchRecorder(room);
     return { room, reset: true, reason: guard.reason };
   }
 
@@ -388,9 +719,14 @@ export class RoomManager {
     this.clearTurnTimers(room);
     const playersBackup = [...room.game.players];
     const nextGame = new SplendorGame();
+    nextGame.agentTurnDurationMs = room.game.agentTurnDurationMs ?? DEFAULT_AGENT_TURN_DURATION_MS;
 
     for (const p of playersBackup) {
-      const addedOk = nextGame.addPlayer(p.id, p.name);
+      const addedOk = nextGame.addPlayer(p.id, p.name, {
+        isAi: !!p.isAi,
+        seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
+        agentMeta: p.agentMeta ? { ...p.agentMeta } : null,
+      });
       if (addedOk) {
         const added = nextGame.players.find((pl) => pl.id === p.id);
         if (added) added.isAi = !!p.isAi;
@@ -402,8 +738,12 @@ export class RoomManager {
     }
     nextGame.log('새 게임이 시작되었습니다.');
     room.game = nextGame;
+    room.commentary = [];
+    room.lastSavedMatchId = null;
+    room.matchRecorder = playersBackup.length >= 2 ? createMatchRecorder(room) : null;
     room.leftToSetup = false;
     room.lastActivityAt = Date.now();
+    this.notifyTurnWaiters(room);
     return { room, reset: true, reason: guard.reason };
   }
 

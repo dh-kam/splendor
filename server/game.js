@@ -11,14 +11,16 @@ function shuffle(array) {
 
 export const TURN_DURATION_MS = 30000;
 export const AUTO_TURN_DURATION_MS = 10000;
+export const DEFAULT_AGENT_TURN_DURATION_MS = 60000;
 
 export class SplendorGame {
   constructor() {
     this.status = 'lobby'; // lobby, playing, finished
-    this.players = []; // Array of { id, name, gems, cards, discounts, reserved, points, nobles, autoMode }
+    this.players = []; // Array of { id, name, gems, cards, discounts, reserved, points, nobles, autoMode, seatType, agentMeta }
     this.currentPlayerIndex = 0;
     this.turnSequence = 0;
     this.turnDurationMs = TURN_DURATION_MS;
+    this.agentTurnDurationMs = DEFAULT_AGENT_TURN_DURATION_MS; // 0 = unlimited for MCP agents
     this.turnStartedAt = null;
     this.turnDeadlineAt = null;
     this.nobles = [];
@@ -54,10 +56,13 @@ export class SplendorGame {
     delete this.focusMap[playerId];
   }
 
-  addPlayer(id, name) {
+  addPlayer(id, name, options = {}) {
     if (this.status !== 'lobby') return false;
     if (this.players.length >= 4) return false;
     if (this.players.some(p => p.id === id)) return false;
+
+    const isAi = Boolean(options.isAi);
+    const seatType = options.seatType || (isAi ? 'builtin-ai' : 'human');
 
     this.players.push({
       id,
@@ -68,7 +73,10 @@ export class SplendorGame {
       reserved: [],
       points: 0,
       nobles: [],
-      autoMode: false
+      autoMode: false,
+      isAi: seatType === 'builtin-ai',
+      seatType,
+      agentMeta: options.agentMeta || null,
     });
 
     this.log(`${name} 상인이 길드에 입장했습니다.`);
@@ -139,6 +147,10 @@ export class SplendorGame {
 
   getActiveTurnDurationMs() {
     const active = this.getCurrentPlayer();
+    if (active && active.seatType === 'mcp-agent') {
+      if (this.agentTurnDurationMs === 0) return null; // unlimited turn clock
+      return this.agentTurnDurationMs || DEFAULT_AGENT_TURN_DURATION_MS;
+    }
     if (active && !active.isAi && active.autoMode) {
       return AUTO_TURN_DURATION_MS;
     }
@@ -150,7 +162,7 @@ export class SplendorGame {
     const now = Date.now();
     this.turnDurationMs = this.getActiveTurnDurationMs();
     this.turnStartedAt = now;
-    this.turnDeadlineAt = now + this.turnDurationMs;
+    this.turnDeadlineAt = this.turnDurationMs == null ? null : now + this.turnDurationMs;
   }
 
   /**
@@ -231,7 +243,11 @@ export class SplendorGame {
     const korMap = { white: '다이아', blue: '사파이어', green: '에메랄드', red: '루비', black: '오닉스', gold: '황금' };
     this.log(`${player.name}: 보석 획득 (${colors.map(c => korMap[c] || c).join(', ')})`);
     this.endTurn();
-    return { success: true };
+    return {
+      success: true,
+      action: { type: 'take-gems', colors: [...colors] },
+      visitedNobles: [],
+    };
   }
 
   // 2. Take 2 gems of the same color
@@ -253,7 +269,11 @@ export class SplendorGame {
     const korMap = { white: '다이아', blue: '사파이어', green: '에메랄드', red: '루비', black: '오닉스' };
     this.log(`${player.name}: ${korMap[color] || color} 보석 2개 획득`);
     this.endTurn();
-    return { success: true };
+    return {
+      success: true,
+      action: { type: 'take-two-gems', color },
+      visitedNobles: [],
+    };
   }
 
   // 3. Reserve a card
@@ -267,6 +287,7 @@ export class SplendorGame {
     }
 
     let card = null;
+    let fromDeck = false;
 
     // Find card on the board
     for (let t = 1; t <= 3; t++) {
@@ -286,6 +307,7 @@ export class SplendorGame {
     if (!card && tier && [1, 2, 3].includes(Number(tier))) {
       if (this.decks[tier].length > 0) {
         card = this.decks[tier].pop();
+        fromDeck = true;
       } else {
         return { success: false, reason: "Deck is empty" };
       }
@@ -307,7 +329,17 @@ export class SplendorGame {
     
     this.log(`${player.name}: ${card.level}단계 카드 킵${gotGold ? ' (황금 +1)' : ''}`);
     this.endTurn();
-    return { success: true };
+    return {
+      success: true,
+      action: {
+        type: 'reserve-card',
+        cardId: card.id,
+        card: { id: card.id, level: card.level, color: card.color, points: card.points },
+        fromDeck,
+        gotGold,
+      },
+      visitedNobles: [],
+    };
   }
 
   // 4. Buy a card
@@ -395,10 +427,20 @@ export class SplendorGame {
     this.log(`${player.name}: ${card.level}단계 ${korMap[card.color] || card.color} 카드 구매 (+${card.points} PV)`);
     
     // Check noble visit
-    this.checkNobles(player);
+    const visitedNobles = this.checkNobles(player);
 
     this.endTurn();
-    return { success: true };
+    return {
+      success: true,
+      action: {
+        type: 'buy-card',
+        cardId: card.id,
+        card: { id: card.id, level: card.level, color: card.color, points: card.points },
+        fromReserved,
+        gemsPaid: gemsToPay,
+      },
+      visitedNobles,
+    };
   }
 
   // Return gems if count > 10
@@ -436,7 +478,15 @@ export class SplendorGame {
     delete player.requiresGemReturn;
     this.endTurn();
     
-    return { success: true };
+    return {
+      success: true,
+      action: {
+        type: 'return-gems',
+        gemCounts: { ...gemCounts },
+        returnTotal,
+      },
+      visitedNobles: [],
+    };
   }
 
   // --- HELPERS ---
@@ -479,6 +529,7 @@ export class SplendorGame {
       player.points += noble.points;
       this.log(`귀족 후원! ${player.name} +3 PV 획득!`);
     }
+    return eligibleNobles;
   }
 
   endTurn() {

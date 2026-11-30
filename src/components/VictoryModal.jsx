@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, RotateCcw, Home, Sparkles } from 'lucide-react';
+import { Crown, RotateCcw, Home, Sparkles, BookOpen } from 'lucide-react';
 import { getPlayerPortrait } from '../utils/gemMeta';
 import {
   buildVictoryTallyPlan,
@@ -312,6 +312,8 @@ export function VictoryModal({
   players,
   myId,
   muted = false,
+  lastSavedMatchId = null,
+  onOpenReplay,
   onRestart,
   onReturnHome,
 }) {
@@ -484,6 +486,16 @@ export function VictoryModal({
           >
             <RotateCcw size={17} aria-hidden="true" /> 다시 대전하기
           </button>
+          {typeof onOpenReplay === 'function' && lastSavedMatchId && (
+            <button
+              type="button"
+              className="btn-gilded-secondary"
+              data-testid="victory-replay-btn"
+              onClick={() => onOpenReplay(lastSavedMatchId)}
+            >
+              <BookOpen size={17} aria-hidden="true" /> 이 경기 복기하기
+            </button>
+          )}
           <button
             type="button"
             className="btn-gilded-secondary"
