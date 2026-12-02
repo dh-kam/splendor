@@ -142,6 +142,11 @@ export function MatchReplay({
   const [stepIndex, setStepIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const localReplaysMapRef = useRef(localReplaysMap);
+
+  useEffect(() => {
+    localReplaysMapRef.current = localReplaysMap;
+  }, [localReplaysMap]);
 
   // Merge local imported/demo replays with server archive list
   const combinedReplays = useMemo(() => {
@@ -164,17 +169,18 @@ export function MatchReplay({
     try {
       const list = await fetchReplayList();
       setServerReplays(list);
+      const localMap = localReplaysMapRef.current;
       setSelectedMatchId((curr) => {
-        if (curr && (localReplaysMap[curr] || list.some((m) => m.matchId === curr))) return curr;
+        if (curr && (localMap[curr] || list.some((m) => m.matchId === curr))) return curr;
         if (initialMatchId && list.some((m) => m.matchId === initialMatchId)) return initialMatchId;
-        return list[0]?.matchId || Object.keys(localReplaysMap)[0] || null;
+        return list[0]?.matchId || Object.keys(localMap)[0] || null;
       });
     } catch (err) {
       setErrorMsg(err?.message || '기보 목록 조회 중 오류가 발생했습니다.');
     } finally {
       setLoadingList(false);
     }
-  }, [fetchReplayList, initialMatchId, localReplaysMap]);
+  }, [fetchReplayList, initialMatchId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -182,10 +188,11 @@ export function MatchReplay({
       .then((list) => {
         if (cancelled) return;
         setServerReplays(list);
+        const localMap = localReplaysMapRef.current;
         setSelectedMatchId((curr) => {
-          if (curr && (localReplaysMap[curr] || list.some((m) => m.matchId === curr))) return curr;
+          if (curr && (localMap[curr] || list.some((m) => m.matchId === curr))) return curr;
           if (initialMatchId && list.some((m) => m.matchId === initialMatchId)) return initialMatchId;
-          return list[0]?.matchId || Object.keys(localReplaysMap)[0] || null;
+          return list[0]?.matchId || Object.keys(localMap)[0] || null;
         });
       })
       .catch((err) => {
@@ -197,7 +204,7 @@ export function MatchReplay({
     return () => {
       cancelled = true;
     };
-  }, [fetchReplayList, initialMatchId, localReplaysMap]);
+  }, [fetchReplayList, initialMatchId]);
 
   const isLocalSelected = Boolean(selectedMatchId && localReplaysMap[selectedMatchId]);
 
@@ -387,7 +394,10 @@ export function MatchReplay({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${activeReplay.matchId}.json`;
+    const safeFilename = String(activeReplay.matchId || 'splendor_replay')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 64);
+    a.download = `${safeFilename || 'splendor_replay'}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

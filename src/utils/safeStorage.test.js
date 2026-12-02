@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { safeStorageGet, safeStorageSet } from './safeStorage';
+import { safeStorageGet, safeStorageSet } from './safeStorage.js';
 
 test('safeStorage reads and writes normally when browser storage works', () => {
   const backing = new Map();

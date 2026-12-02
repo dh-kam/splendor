@@ -32,6 +32,7 @@ let bgmNextStepTime = 0;
 let bgmStepIndex = 0;
 let bgmNotesScheduled = 0;
 let unlockListenersAttached = false;
+let detachUnlockListenersFn = null;
 let hasUserGesture = false;
 
 const stateListeners = new Set();
@@ -129,13 +130,16 @@ function getAudioEngine() {
     bgmBus.connect(compressor);
     compressor.connect(audioCtx.destination);
 
-    // Automatically start BGM the instant the browser transitions suspended -> running
+    // Automatically start BGM and detach global unlock listeners once AudioContext is running
     audioCtx.addEventListener('statechange', () => {
-      if (audioCtx && audioCtx.state === 'running' && bgmEnabled && !bgmRunning) {
-        startBgmLoop();
-      } else {
-        syncDebugHook();
+      if (audioCtx && audioCtx.state === 'running') {
+        detachUnlockListenersFn?.();
+        if (bgmEnabled && !bgmRunning) {
+          startBgmLoop();
+          return;
+        }
       }
+      syncDebugHook();
     });
   }
   syncDebugHook();
@@ -221,6 +225,14 @@ export function initAudioUnlock() {
   // mousedown, touchend, keydown) so cross-origin iframes (e.g. AI Studio Preview)
   // and mobile WebViews always unlock Web Audio on the very first interaction.
   const gestureEvents = ['pointerdown', 'pointerup', 'mousedown', 'click', 'touchend', 'keydown'];
+  detachUnlockListenersFn = () => {
+    if (!unlockListenersAttached) return;
+    unlockListenersAttached = false;
+    gestureEvents.forEach((evt) => {
+      window.removeEventListener(evt, onUserGesture, { capture: true });
+    });
+    detachUnlockListenersFn = null;
+  };
   gestureEvents.forEach((evt) => {
     window.addEventListener(evt, onUserGesture, { capture: true, passive: true });
   });

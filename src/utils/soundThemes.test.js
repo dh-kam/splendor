@@ -12,7 +12,7 @@ import {
   computeSfxBusGain,
   computeBgmBusGain,
   resolveBgmToggleAction,
-} from './soundThemes';
+} from './soundThemes.js';
 
 test('resolves all three Renaissance sound themes and falls back safely', () => {
   assert.equal(SOUND_THEME_LIST.length, 3);

@@ -141,3 +141,37 @@ test('Match recorder + analyzeMatchReplay computes efficiency metrics, missed hi
   assert.ok(analysis.turningPoints.some((tp) => tp.flags.includes('final-round-trigger')));
   assert.ok(analysis.turningPoints.some((tp) => tp.flags.includes('missed-high-pv-buy')));
 });
+
+test('recordTurnAction keeps roundNumber aligned when return-gems micro-steps occur', () => {
+  const game = new SplendorGame();
+  game.addPlayer('p1', 'A');
+  game.addPlayer('p2', 'B');
+  game.start();
+
+  const room = { id: 'rnd-room', roomCode: 'RND1', kind: 'party', mode: 'party', game, commentary: [] };
+  const recorder = createMatchRecorder(room);
+
+  // Round 1, p1 starts with 9 gems -> takes 3 -> triggers return-gems -> returns 2
+  game.players[0].gems = { white: 5, blue: 4, green: 0, red: 0, black: 0, gold: 0 };
+  const pre1 = capturePreActionContext(game, 'p1');
+  const r1 = game.takeThreeGems('p1', ['green', 'red', 'black']);
+  const t1 = recordTurnAction(recorder, game, pre1, { actorId: 'p1', action: r1.action });
+  assert.equal(t1.roundNumber, 1);
+
+  const preRet = capturePreActionContext(game, 'p1');
+  const rRet = game.returnGems('p1', { white: 2, blue: 0, green: 0, red: 0, black: 0, gold: 0 });
+  const tRet = recordTurnAction(recorder, game, preRet, { actorId: 'p1', action: rRet.action });
+  assert.equal(tRet.roundNumber, 1);
+
+  // Still Round 1 for p2's first turn (must NOT drift to Round 2!)
+  const pre2 = capturePreActionContext(game, 'p2');
+  const r2 = game.takeThreeGems('p2', ['white', 'blue', 'green']);
+  const t2 = recordTurnAction(recorder, game, pre2, { actorId: 'p2', action: r2.action });
+  assert.equal(t2.roundNumber, 1);
+
+  // Round 2 begins on p1's second primary turn
+  const pre3 = capturePreActionContext(game, 'p1');
+  const r3 = game.reserveCard('p1', null, 1);
+  const t3 = recordTurnAction(recorder, game, pre3, { actorId: 'p1', action: r3.action });
+  assert.equal(t3.roundNumber, 2);
+});

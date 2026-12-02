@@ -12,7 +12,7 @@ import {
   recordTurnAction,
   finalizeMatchRecord,
 } from './replayStore.js';
-import { createMcpExpressRouter } from './mcpServer.js';
+import { createMcpExpressRouter, isAllowedMcpOrigin } from './mcpServer.js';
 
 /**
  * Helper: Sends an MCP Streamable HTTP JSON-RPC request and parses either JSON or SSE payload.
@@ -489,6 +489,194 @@ test('Embedded /mcp Streamable HTTP end-to-end: skills, auth, gameplay, omniscie
     assert.equal(analysisResp.analysis.matchId, savedMatchId);
     assert.equal(analysisResp.analysis.totalTurns, 1);
     assert.ok(analysisResp.analysis.playerStats.length >= 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('MCP security: session cap returns 503 and isAllowedMcpOrigin rejects localhost & spoofed headers in production', async () => {
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    // Production Host must NOT accept arbitrary localhost Origin or spoofed x-forwarded-host without trust proxy
+    const resLocalhost = isAllowedMcpOrigin({
+      headers: { origin: 'http://localhost:9999', host: 'splendor.prod.example' },
+      app: { get: () => false },
+    });
+    assert.equal(resLocalhost.allowed, false);
+
+    const resSpoofedFwd = isAllowedMcpOrigin({
+      headers: {
+        origin: 'https://evil.example',
+        host: 'splendor.prod.example',
+        'x-forwarded-host': 'evil.example',
+      },
+      app: { get: () => false },
+    });
+    assert.equal(resSpoofedFwd.allowed, false);
+
+    const resSameHost = isAllowedMcpOrigin({
+      headers: { origin: 'https://splendor.prod.example', host: 'splendor.prod.example' },
+      app: { get: () => false },
+    });
+    assert.equal(resSameHost.allowed, true);
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+  }
+
+  // Enforce maxSessions cap
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splendor-mcp-cap-'));
+  const roomManager = new RoomManager();
+  const replayStore = new ReplayStore(tempDir);
+  const app = express();
+  app.use(express.json({ limit: '256kb' }));
+  app.use(
+    '/mcp',
+    createMcpExpressRouter({
+      roomManager,
+      replayStore,
+      executeRecordedAction: () => ({ success: false }),
+      broadcastRoomState: () => {},
+      emitCommentary: () => {},
+      maxSessions: 1,
+    })
+  );
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const first = await mcpRpc(baseUrl, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'a', version: '1' } },
+    });
+    assert.equal(first.status, 200);
+
+    const second = await mcpRpc(baseUrl, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'b', version: '1' } },
+    });
+    assert.equal(second.status, 503);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('MCP timeline resource blocks anonymous live reads and masks opponent reservedIds & live rationale, plus HTTP 429 rate limit', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splendor-mcp-tl-'));
+  const roomManager = new RoomManager();
+  const replayStore = new ReplayStore(tempDir);
+
+  const created = roomManager.createAgentRoom({
+    seats: [
+      { seatType: 'mcp-agent', name: 'Alpha' },
+      { seatType: 'mcp-agent', name: 'Beta' },
+    ],
+  });
+  const room = created.room;
+  roomManager.startPartyRoom(room.roomCode, room.hostId);
+
+  const [p0, p1] = room.game.players;
+  const seat0Token = room.seatTokens.get(p0.id);
+  const seat1Token = room.seatTokens.get(p1.id);
+
+  // p0 blindly reserves a Tier 3 card with a secret rationale
+  const pre = capturePreActionContext(room.game, p0.id);
+  const res = room.game.reserveCard(p0.id, null, 3);
+  assert.equal(res.success, true);
+  recordTurnAction(room.matchRecorder, room.game, pre, {
+    actorId: p0.id,
+    action: res.action,
+    rationale: 'Secret plan: buying my hidden 5-PV card next turn',
+  });
+
+  const app = express();
+  app.use(express.json({ limit: '256kb' }));
+  app.use(
+    '/mcp',
+    createMcpExpressRouter({
+      roomManager,
+      replayStore,
+      executeRecordedAction: () => ({ success: false }),
+      broadcastRoomState: () => {},
+      emitCommentary: () => {},
+      rateLimitPerMin: 10,
+    })
+  );
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const init = await mcpRpc(baseUrl, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+    });
+    const sid = init.sessionId;
+    const uri = `splendor://rooms/${room.roomCode}/timeline`;
+
+    // 1. Anonymous caller cannot read live timeline
+    const anonResp = await mcpRpc(
+      baseUrl,
+      { jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri } },
+      { sessionId: sid }
+    );
+    const anonJson = JSON.parse(anonResp.body.result.contents[0].text);
+    assert.equal(anonJson.error, 'unauthorized');
+
+    // 2. Opponent (p1) sees masked action, masked reservedIds, and redacted live rationale
+    const oppResp = await mcpRpc(
+      baseUrl,
+      { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri } },
+      { sessionId: sid, bearerToken: seat1Token }
+    );
+    const oppJson = JSON.parse(oppResp.body.result.contents[0].text);
+    assert.equal(oppJson.turns[0].action.cardId, 'secret');
+    assert.deepEqual(oppJson.turns[0].postActor.reservedIds, ['secret']);
+    assert.equal(oppJson.turns[0].rationale, null);
+
+    // 3. Owner (p0) and omniscient commentator still see real cardId and rationale
+    const ownResp = await mcpRpc(
+      baseUrl,
+      { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri } },
+      { sessionId: sid, bearerToken: seat0Token }
+    );
+    const ownJson = JSON.parse(ownResp.body.result.contents[0].text);
+    assert.notEqual(ownJson.turns[0].action.cardId, 'secret');
+    assert.ok(ownJson.turns[0].rationale.includes('Secret plan'));
+
+    const commResp = await mcpRpc(
+      baseUrl,
+      { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri } },
+      { sessionId: sid, bearerToken: created.commentatorToken }
+    );
+    const commJson = JSON.parse(commResp.body.result.contents[0].text);
+    assert.notEqual(commJson.turns[0].action.cardId, 'secret');
+    assert.notEqual(commJson.turns[0].postActor.reservedIds[0], 'secret');
+
+    // 4. Exceeding rateLimitPerMin triggers HTTP 429
+    let got429 = false;
+    for (let i = 0; i < 12; i += 1) {
+      const r = await mcpRpc(
+        baseUrl,
+        { jsonrpc: '2.0', id: 100 + i, method: 'tools/list', params: {} },
+        { sessionId: sid }
+      );
+      if (r.status === 429) {
+        got429 = true;
+        break;
+      }
+    }
+    assert.equal(got429, true);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });

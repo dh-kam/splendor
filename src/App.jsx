@@ -95,6 +95,7 @@ import {
 } from './utils/stateGuard';
 import {
   MAX_PARTY_PLAYERS,
+  sanitizeRoomCodeInput,
   normalizeClientRoomCode,
   resolveServerOrigin,
   resolvePublicShareOrigin,
@@ -110,11 +111,33 @@ const socket =
     ? io(SERVER_ORIGIN, { transports: ['websocket', 'polling'] })
     : io({ transports: ['websocket', 'polling'] });
 
+function escapeAttrValue(value) {
+  const str = String(value ?? '');
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(str);
+  }
+  return str.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+}
+
 function getCenterRect(selector) {
-  const el = document.querySelector(selector);
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2, rect: r };
+  try {
+    const el = document.querySelector(selector);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, rect: r };
+  } catch {
+    return null;
+  }
+}
+
+function getStoredSessionToken(scopeKey) {
+  if (!scopeKey) return null;
+  return safeStorageGet('session', `splendor_sess_tok_${scopeKey}`);
+}
+
+function saveStoredSessionToken(scopeKey, token) {
+  if (!scopeKey || !token) return;
+  safeStorageSet('session', `splendor_sess_tok_${scopeKey}`, token);
 }
 
 function canAffordCard(player, card) {
@@ -172,10 +195,19 @@ function getInitialRoute() {
   return { viewMode: 'selector', autostart: false, victoryDemo: false, roomCode, isCastReceiver: false };
 }
 
+function randomClientToken(byteLen = 8) {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(byteLen);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function getOrCreatePlayerId() {
   let id = safeStorageGet('local', 'splendor_player_id');
   if (!id) {
-    id = `p_${Math.random().toString(36).slice(2, 10)}`;
+    id = `p_${randomClientToken(6)}`;
     safeStorageSet('local', 'splendor_player_id', id);
   }
   return id;
@@ -184,10 +216,22 @@ function getOrCreatePlayerId() {
 function getOrCreateSandboxRoomId() {
   let id = safeStorageGet('session', 'splendor_sandbox_room_id');
   if (!id) {
-    id = `sb_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+    id = `sb_${randomClientToken(6)}_${Date.now().toString(36)}`;
     safeStorageSet('session', 'splendor_sandbox_room_id', id);
   }
   return id;
+}
+
+function getStoredHostToken(roomCode) {
+  const norm = normalizeClientRoomCode(roomCode);
+  if (!norm) return null;
+  return safeStorageGet('session', `splendor_host_tok_${norm}`);
+}
+
+function saveStoredHostToken(roomCode, hostToken) {
+  const norm = normalizeClientRoomCode(roomCode);
+  if (!norm || !hostToken) return;
+  safeStorageSet('session', `splendor_host_tok_${norm}`, hostToken);
 }
 
 const EMPTY_RETURN_SELECTION = {
@@ -305,6 +349,7 @@ export default function App() {
     clampVolume(safeStorageGet('local', 'splendor_sound_volume') ?? 0.78)
   );
   const [showSoundPanel, setShowSoundPanel] = useState(false);
+  const [soundPanelPlacement, setSoundPanelPlacement] = useState('corner'); // 'corner' | 'dock'
 
   // Tabletop interactive state
   const [selectedGems, setSelectedGems] = useState([]);
@@ -400,6 +445,11 @@ export default function App() {
 
   const androidBridge = getAndroidBridge();
   const activeRoomCode = gameState?.roomCode || partyRoomCode || '';
+  const canControlActiveRoom =
+    !activeRoomCode ||
+    gameState?.roomId === 'victory_demo' ||
+    Boolean(gameState?.hostId && gameState.hostId === playerId) ||
+    Boolean(mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode));
   const shareOrigin = resolvePublicShareOrigin({
     serverPublicBaseUrl: gameState?.publicBaseUrl,
     serverOrigin: SERVER_ORIGIN,
@@ -549,7 +599,13 @@ export default function App() {
     };
 
     const resolvePlayerTarget = (pid, gemColor = null, forReserved = false) => {
-      const dockEl = document.querySelector(`[data-dock-merchant="${pid}"]`);
+      const safePid = escapeAttrValue(pid);
+      let dockEl;
+      try {
+        dockEl = document.querySelector(`[data-dock-merchant="${safePid}"]`);
+      } catch {
+        dockEl = null;
+      }
       if (dockEl) {
         if (forReserved) {
           const res = getCenterRect('[data-dock-reserved="true"]');
@@ -559,13 +615,13 @@ export default function App() {
           const g = getCenterRect('[data-dock-gold="true"]');
           if (g) return g;
         } else if (gemColor) {
-          const c = getCenterRect(`[data-dock-color="${gemColor}"]`);
+          const c = getCenterRect(`[data-dock-color="${escapeAttrValue(gemColor)}"]`);
           if (c) return c;
         }
         const r = dockEl.getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2, rect: r };
       }
-      return getCenterRect(`[data-player-plaque="${pid}"]`);
+      return getCenterRect(`[data-player-plaque="${safePid}"]`);
     };
 
     const spawnSparkleAt = (x, y, color = 'gold', delayMs = 0, scale = 1) => {
@@ -655,7 +711,7 @@ export default function App() {
             playChipCollect(isMuted, colors, pid === myId ? 0.95 : 0.72);
           }
           colors.forEach((color, idx) => {
-            const from = getCenterRect(`[data-gem-bank="${color}"]`);
+            const from = getCenterRect(`[data-gem-bank="${escapeAttrValue(color)}"]`);
             const to = resolvePlayerTarget(pid, color, false);
             if (from && to) {
               const id = nextId();
@@ -688,7 +744,7 @@ export default function App() {
           }
           colors.slice(0, 5).forEach((color, idx) => {
             const from = resolvePlayerTarget(pid, color, false);
-            const to = getCenterRect(`[data-gem-bank="${color}"]`);
+            const to = getCenterRect(`[data-gem-bank="${escapeAttrValue(color)}"]`);
             if (from && to) {
               const delayMs = idx * 75;
               newChips.push({
@@ -718,7 +774,7 @@ export default function App() {
         const newCards = [];
         const removedOrigins = [];
         fx.boardRemovals.forEach(({ card, actorId, action }) => {
-          const from = getCenterRect(`[data-card-id="${card.id}"]`);
+          const from = getCenterRect(`[data-card-id="${escapeAttrValue(card.id)}"]`);
           const to = actorId
             ? resolvePlayerTarget(actorId, card.color, action === 'reserve')
             : null;
@@ -781,9 +837,10 @@ export default function App() {
           const pulsed = [];
           fx.scoreGains.forEach(({ playerId: pid, delta }) => {
             pulsed.push(pid);
+            const safePid = escapeAttrValue(pid);
             const medalPos =
-              getCenterRect(`[data-dock-merchant="${pid}"] .prestige-medal`) ||
-              getCenterRect(`[data-player-plaque="${pid}"] .prestige-medal`);
+              getCenterRect(`[data-dock-merchant="${safePid}"] .prestige-medal`) ||
+              getCenterRect(`[data-player-plaque="${safePid}"] .prestige-medal`);
             if (medalPos) {
               pops.push({ id: nextId(), x: medalPos.x, y: medalPos.y - 14, delta });
               spawnSparkleAt(medalPos.x, medalPos.y, 'gold', 60, 1.3);
@@ -853,12 +910,12 @@ export default function App() {
           }, 1460);
 
           if (isSelfTurn) {
-            const portraitPos = getCenterRect(`[data-dock-merchant="${myId}"] .dock-avatar-frame`);
+            const portraitPos = getCenterRect(`[data-dock-merchant="${escapeAttrValue(myId)}"] .dock-avatar-frame`);
             if (portraitPos) {
               spawnSparkleAt(portraitPos.x + 68, portraitPos.rect.top - 28, 'gold', 120, 0.92);
             }
           } else {
-            const nextPlaquePos = getCenterRect(`[data-player-plaque="${toId}"] .opponent-avatar-frame`);
+            const nextPlaquePos = getCenterRect(`[data-player-plaque="${escapeAttrValue(toId)}"] .opponent-avatar-frame`);
             if (nextPlaquePos) {
               spawnSparkleAt(nextPlaquePos.x, nextPlaquePos.y, 'gold', 150, 0.78);
             }
@@ -927,13 +984,32 @@ export default function App() {
       showToast('대전 세션이 만료되었거나 서버가 새로고침되었습니다. 새 대전을 시작해 주세요.');
     };
 
-    const onPartyRoomCreated = ({ roomCode: createdCode }) => {
+    const onPartyRoomCreated = ({ roomCode: createdCode, sessionToken, hostToken }) => {
       const normalized = normalizeClientRoomCode(createdCode);
       if (!normalized) return;
+      if (sessionToken) {
+        saveStoredSessionToken(`party_${normalized}`, sessionToken);
+      }
+      if (hostToken) {
+        saveStoredHostToken(normalized, hostToken);
+      }
       partyRoomCodeRef.current = normalized;
       setPartyRoomCode(normalized);
       setJoinRoomInput(normalized);
       setShowPartyQrModal(true);
+    };
+
+    const onPartySessionToken = ({ roomCode: tokenCode, sessionToken } = {}) => {
+      const normalized = normalizeClientRoomCode(tokenCode);
+      if (normalized && sessionToken) {
+        saveStoredSessionToken(`party_${normalized}`, sessionToken);
+      }
+    };
+
+    const onLocalSessionToken = ({ sessionToken } = {}) => {
+      if (sessionToken) {
+        saveStoredSessionToken('local', sessionToken);
+      }
     };
 
     const onPartyRoomMissing = ({ roomCode: missingCode } = {}) => {
@@ -966,6 +1042,7 @@ export default function App() {
             roomCode: activePartyCode,
             playerId: playerIdRef.current,
             name: clean,
+            sessionToken: getStoredSessionToken(`party_${activePartyCode}`),
           });
         } else {
           socket.emit('register-tv', { roomCode: activePartyCode });
@@ -980,9 +1057,15 @@ export default function App() {
               roomCode: activePartyCode,
               playerId: playerIdRef.current,
               name: clean,
+              sessionToken: getStoredSessionToken(`party_${activePartyCode}`),
             });
           } else {
-            socket.emit('join-game', { playerId: playerIdRef.current, name: clean, isAi: false });
+            socket.emit('join-game', {
+              playerId: playerIdRef.current,
+              name: clean,
+              isAi: false,
+              sessionToken: getStoredSessionToken('local'),
+            });
           }
         }
       }
@@ -992,6 +1075,12 @@ export default function App() {
       if (!info?.roomCode) return;
       const normalized = normalizeClientRoomCode(info.roomCode);
       if (normalized) {
+        if (info.sessionToken) {
+          saveStoredSessionToken(`party_${normalized}`, info.sessionToken);
+        }
+        if (info.hostToken) {
+          saveStoredHostToken(normalized, info.hostToken);
+        }
         partyRoomCodeRef.current = normalized;
         setPartyRoomCode(normalized);
         setJoinRoomInput(normalized);
@@ -1020,6 +1109,8 @@ export default function App() {
     socket.on('turn-timeout', onTurnTimeout);
     socket.on('sandbox-session-missing', onSandboxSessionMissing);
     socket.on('party-room-created', onPartyRoomCreated);
+    socket.on('party-session-token', onPartySessionToken);
+    socket.on('local-session-token', onLocalSessionToken);
     socket.on('party-room-missing', onPartyRoomMissing);
     socket.on('agent-room-created', onAgentRoomCreated);
     socket.on('room-mcp-info', onRoomMcpInfo);
@@ -1033,6 +1124,8 @@ export default function App() {
       socket.off('turn-timeout', onTurnTimeout);
       socket.off('sandbox-session-missing', onSandboxSessionMissing);
       socket.off('party-room-created', onPartyRoomCreated);
+      socket.off('party-session-token', onPartySessionToken);
+      socket.off('local-session-token', onLocalSessionToken);
       socket.off('party-room-missing', onPartyRoomMissing);
       socket.off('agent-room-created', onAgentRoomCreated);
       socket.off('room-mcp-info', onRoomMcpInfo);
@@ -1108,14 +1201,23 @@ export default function App() {
     }
   }, [viewMode, partyRoomCode, playerId, sandboxRoomId, initialRoute.autostart, initialRoute.victoryDemo]);
 
-  // Smooth 150ms ticker for authoritative 30-second turn countdown
+  // 1-Hz state ticker (200ms boundary poll) for authoritative 30-second turn countdown
   useEffect(() => {
     if (gameState?.status !== 'playing' || !gameState?.turnDeadlineAt) return undefined;
+    const deadline = gameState.turnDeadlineAt;
+    const computeSec = (now) =>
+      Math.ceil(Math.max(0, deadline - (now + serverClockOffset)) / 1000);
+    let lastSec = computeSec(Date.now());
     const id = setInterval(() => {
-      setClockNow(Date.now());
-    }, 150);
+      const now = Date.now();
+      const nextSec = computeSec(now);
+      if (nextSec !== lastSec) {
+        lastSec = nextSec;
+        setClockNow(now);
+      }
+    }, 200);
     return () => clearInterval(id);
-  }, [gameState?.status, gameState?.turnDeadlineAt, gameState?.turnSequence]);
+  }, [gameState?.status, gameState?.turnDeadlineAt, gameState?.turnSequence, serverClockOffset]);
 
   // Launch sandbox match cleanly in this tab's own isolated room
   const launchSandboxGame = (mode = setupTab === 'spec' ? 'spec' : 'pve', count = setupCount) => {
@@ -1178,13 +1280,23 @@ export default function App() {
       setGameState(null);
       prevStateRef.current = null;
       setViewMode('player');
-      socket.emit('join-party-room', { roomCode: normalized, playerId, name: cleanName });
+      socket.emit('join-party-room', {
+        roomCode: normalized,
+        playerId,
+        name: cleanName,
+        sessionToken: getStoredSessionToken(`party_${normalized}`),
+      });
       return;
     }
     partyRoomCodeRef.current = '';
     setPartyRoomCode('');
     setViewMode('player');
-    socket.emit('join-game', { playerId, name: cleanName, isAi: false });
+    socket.emit('join-game', {
+      playerId,
+      name: cleanName,
+      isAi: false,
+      sessionToken: getStoredSessionToken('local'),
+    });
   };
 
   const handleOpenTvForRoom = (rawCode = joinRoomInput) => {
@@ -1201,12 +1313,18 @@ export default function App() {
 
   const handleAddPartyAi = () => {
     if (!activeRoomCode) return;
-    socket.emit('add-party-ai', { roomCode: activeRoomCode, playerId });
+    socket.emit('add-party-ai', {
+      roomCode: activeRoomCode,
+      hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+    });
   };
 
   const handleStartPartyGame = () => {
     if (activeRoomCode) {
-      socket.emit('start-party-game', { roomCode: activeRoomCode, playerId });
+      socket.emit('start-party-game', {
+        roomCode: activeRoomCode,
+        hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+      });
     } else {
       socket.emit('start-game');
     }
@@ -1318,7 +1436,10 @@ export default function App() {
 
   const handleOpenMcpDrawer = () => {
     if (activeRoomCode && gameState?.hostId === playerId) {
-      socket.emit('get-room-mcp-info', { roomCode: activeRoomCode, playerId });
+      socket.emit('get-room-mcp-info', {
+        roomCode: activeRoomCode,
+        hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+      });
     }
     setShowMcpDrawer(true);
   };
@@ -1368,9 +1489,11 @@ export default function App() {
     }
   }, [viewMode, gameState?.status]);
 
-  // Global keyboard shortcuts (M to mute/unmute, Escape to close popovers, Enter/Space to start on title)
+  // Global keyboard shortcuts: keep handler in a ref updated via effect so the window listener
+  // binds ONCE instead of detaching/re-attaching on every 150ms countdown clock render.
+  const keydownHandlerRef = useRef(null);
   useEffect(() => {
-    const onKeyDown = (e) => {
+    keydownHandlerRef.current = (e) => {
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -1397,9 +1520,13 @@ export default function App() {
         }
       }
     };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e) => keydownHandlerRef.current?.(e);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, []);
 
   // Identify active player and bottom-dock merchant
   const players = gameState?.players || [];
@@ -1507,7 +1634,7 @@ export default function App() {
     playChipPick(muted, color, willDeselect ? -1 : selectedGems.length);
 
     // Immediate gem-matched magic starlight burst right on the clicked poker chip stack
-    const bankPos = getCenterRect(`[data-gem-bank="${color}"]`);
+    const bankPos = getCenterRect(`[data-gem-bank="${escapeAttrValue(color)}"]`);
     if (bankPos) {
       fxSeqRef.current += 1;
       const spId = `fx_click_${fxSeqRef.current}`;
@@ -1703,7 +1830,10 @@ export default function App() {
           <button
             type="button"
             className={`setup-sound-corner-btn ${showSoundPanel ? 'is-active' : ''}`}
-            onClick={() => setShowSoundPanel((v) => !v)}
+            onClick={() => {
+              setSoundPanelPlacement('corner');
+              setShowSoundPanel((v) => !v);
+            }}
             data-sound-settings="true"
             aria-label="르네상스 음향 테마 및 효과음 설정"
             aria-expanded={showSoundPanel}
@@ -1823,7 +1953,7 @@ export default function App() {
                   className="setup-name-input local-room-input numeric"
                   value={joinRoomInput}
                   maxLength={6}
-                  onChange={(e) => setJoinRoomInput(normalizeClientRoomCode(e.target.value))}
+                  onChange={(e) => setJoinRoomInput(sanitizeRoomCodeInput(e.target.value))}
                   placeholder="6자리 방 코드 (예: K8M4QX)"
                   aria-label="참가할 6자리 방 코드"
                 />
@@ -2092,6 +2222,62 @@ export default function App() {
     return (
       <main className="tv-lobby-shell" data-cast-receiver={isCastReceiver ? 'true' : 'false'}>
         {toastMsg && <div className="steam-toast" role="alert">{toastMsg}</div>}
+        {!isCastReceiver && (
+          <div className="setup-sound-corner-group" data-testid="top-audio-bar">
+            <button
+              type="button"
+              className={`setup-sound-corner-btn is-bgm ${bgmEnabled ? 'is-active' : ''}`}
+              onClick={handleToggleBgm}
+              data-bgm-toggle="true"
+              aria-pressed={bgmEnabled && bgmPlaying}
+              aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
+            >
+              <Music size={15} />
+              <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
+            </button>
+            <button
+              type="button"
+              className={`setup-sound-corner-btn ${!muted ? 'is-active' : ''}`}
+              onClick={() => setMuted((m) => !m)}
+              data-sfx-toggle="true"
+              aria-pressed={!muted}
+              aria-label={muted ? '효과음 켜기' : '효과음 끄기'}
+            >
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              <span>{muted ? '효과음 OFF' : '효과음 ON'}</span>
+            </button>
+            <button
+              type="button"
+              className={`setup-sound-corner-btn ${showSoundPanel ? 'is-active' : ''}`}
+              onClick={() => {
+                setSoundPanelPlacement('corner');
+                setShowSoundPanel((v) => !v);
+              }}
+              data-sound-settings="true"
+              aria-label="르네상스 음향 테마 및 음량 설정"
+              aria-expanded={showSoundPanel}
+            >
+              <SlidersHorizontal size={14} />
+              <span>{getSoundTheme(soundTheme).name}</span>
+            </button>
+          </div>
+        )}
+        {!isCastReceiver && showSoundPanel && (
+          <SoundThemePopover
+            soundTheme={soundTheme}
+            onSelectTheme={handleSelectSoundTheme}
+            bgmEnabled={bgmEnabled}
+            onToggleBgm={handleToggleBgm}
+            bgmVolume={bgmVolume}
+            onBgmVolumeChange={handleBgmVolumeChange}
+            muted={muted}
+            onToggleMute={() => setMuted((m) => !m)}
+            volume={soundVolume}
+            onVolumeChange={handleVolumeChange}
+            onClose={() => setShowSoundPanel(false)}
+            placement="corner"
+          />
+        )}
         <SplendorEmblem />
         <div className="tv-lobby-grid">
           <div className="tv-panel" style={{ alignItems: 'center', textAlign: 'center' }}>
@@ -2164,8 +2350,11 @@ export default function App() {
                   type="button"
                   className="btn-gilded-secondary"
                   onClick={() => {
+                    socket.emit('leave-tv');
                     partyRoomCodeRef.current = '';
                     setPartyRoomCode('');
+                    setGameState(null);
+                    prevStateRef.current = null;
                     setViewMode('selector');
                   }}
                 >
@@ -2224,7 +2413,7 @@ export default function App() {
               className="setup-name-input local-room-input numeric"
               value={joinRoomInput}
               maxLength={6}
-              onChange={(e) => setJoinRoomInput(normalizeClientRoomCode(e.target.value))}
+              onChange={(e) => setJoinRoomInput(sanitizeRoomCodeInput(e.target.value))}
               placeholder="6자리 방 코드 (QR 스캔 시 자동 입력)"
               aria-label="6자리 방 코드"
             />
@@ -2261,6 +2450,60 @@ export default function App() {
     return (
       <main className="mobile-shell">
         {toastMsg && <div className="steam-toast" role="alert">{toastMsg}</div>}
+        <div className="mobile-top-audio-strip" data-testid="top-audio-bar" aria-label="배경음악 및 효과음 설정">
+          <button
+            type="button"
+            className={`tabletop-audio-pill ${bgmEnabled ? 'is-active' : 'is-off'}`}
+            onClick={handleToggleBgm}
+            data-bgm-toggle="true"
+            aria-pressed={bgmEnabled && bgmPlaying}
+            aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
+          >
+            <Music size={13} />
+            <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
+          </button>
+          <button
+            type="button"
+            className={`tabletop-audio-pill ${!muted ? 'is-active' : 'is-off'}`}
+            onClick={() => setMuted((m) => !m)}
+            data-sfx-toggle="true"
+            aria-pressed={!muted}
+            aria-label={muted ? '효과음 켜기' : '효과음 끄기'}
+          >
+            {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            <span>{muted ? '효과음 OFF' : '효과음 ON'}</span>
+          </button>
+          <button
+            type="button"
+            className={`tabletop-audio-pill ${showSoundPanel ? 'is-active' : ''}`}
+            onClick={() => {
+              setSoundPanelPlacement('corner');
+              setShowSoundPanel((v) => !v);
+            }}
+            data-sound-settings="true"
+            aria-label="르네상스 음향 테마 및 음량 설정"
+            aria-expanded={showSoundPanel}
+          >
+            <SlidersHorizontal size={13} />
+            <span>{getSoundTheme(soundTheme).name}</span>
+          </button>
+        </div>
+        {showSoundPanel && (
+          <SoundThemePopover
+            soundTheme={soundTheme}
+            onSelectTheme={handleSelectSoundTheme}
+            bgmEnabled={bgmEnabled}
+            onToggleBgm={handleToggleBgm}
+            bgmVolume={bgmVolume}
+            onBgmVolumeChange={handleBgmVolumeChange}
+            muted={muted}
+            onToggleMute={() => setMuted((m) => !m)}
+            volume={soundVolume}
+            onVolumeChange={handleVolumeChange}
+            onClose={() => setShowSoundPanel(false)}
+            placement="corner"
+          />
+        )}
         <header className="mobile-panel mobile-header-bar">
           <div className="mobile-header-left">
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 700, fontSize: '0.98rem', flexWrap: 'wrap' }}>
@@ -2621,18 +2864,35 @@ export default function App() {
           <VictoryModal
             key={`mob-${gameState.roomId || 'match'}-${gameState.winner?.id || 'win'}-${gameState.turnSequence || 0}`}
             winner={gameState.winner}
+            winners={gameState.winners || []}
             players={players}
             myId={playerId}
             muted={muted}
-            onRestart={() => {
-              pendingExplicitResetRef.current = true;
-              autoCancelSentRef.current = false;
-              socket.emit('restart-game', {
-                trigger: 'end-of-game',
-                explicitConfirm: true,
-              });
-            }}
+            lastSavedMatchId={gameState.lastSavedMatchId}
+            onOpenReplay={(mid) => handleOpenReplayArchive(mid)}
+            onRestart={
+              canControlActiveRoom
+                ? () => {
+                    pendingExplicitResetRef.current = true;
+                    autoCancelSentRef.current = false;
+                    socket.emit('restart-game', {
+                      trigger: 'end-of-game',
+                      explicitConfirm: true,
+                      roomCode: activeRoomCode || undefined,
+                      hostToken: getStoredHostToken(activeRoomCode) || undefined,
+                    });
+                  }
+                : undefined
+            }
             onReturnHome={handleLeaveParty}
+          />
+        )}
+
+        {showReplayModal && (
+          <ReplayModal
+            apiOrigin={SERVER_ORIGIN}
+            initialMatchId={replayInitialMatchId}
+            onClose={() => setShowReplayModal(false)}
           />
         )}
       </main>
@@ -2702,11 +2962,75 @@ export default function App() {
         </div>
       )}
 
-      {viewMode === 'tv' && activeRoomCode && (
-        <div className="tv-room-code-badge" data-testid="tv-room-code-badge">
-          {isCastReceiver && <Cast size={13} aria-hidden="true" />}
-          <span>방 {activeRoomCode}</span>
-        </div>
+      {/* TOP IN-GAME AUDIO & ROOM STATUS BAR (always accessible during gameplay) */}
+      {!isCastReceiver ? (
+        <header className="tabletop-top-bar" aria-label="게임 상단 음향 메뉴" data-testid="top-audio-bar">
+          <div className="tabletop-top-bar-left">
+            {viewMode === 'tv' && activeRoomCode && (
+              <div className="tv-room-code-badge is-inline" data-testid="tv-room-code-badge">
+                <span>방 {activeRoomCode}</span>
+              </div>
+            )}
+          </div>
+          <div className="tabletop-top-audio-group">
+            <button
+              type="button"
+              className={`tabletop-audio-pill ${bgmEnabled ? 'is-active' : 'is-off'}`}
+              onClick={handleToggleBgm}
+              data-bgm-toggle="true"
+              aria-pressed={bgmEnabled && bgmPlaying}
+              aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
+              title={
+                bgmEnabled
+                  ? bgmPlaying
+                    ? '배경음악 끄기 (B)'
+                    : '클릭하여 배경음악 재생 시작 (B)'
+                  : '배경음악 켜기 (B)'
+              }
+            >
+              <Music size={14} aria-hidden="true" />
+              <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`tabletop-audio-pill ${!muted ? 'is-active' : 'is-off'}`}
+              onClick={() => setMuted((m) => !m)}
+              data-sfx-toggle="true"
+              aria-pressed={!muted}
+              aria-label={muted ? '효과음 켜기' : '효과음 끄기'}
+              title={muted ? '효과음 켜기 (M)' : '효과음 끄기 (M)'}
+            >
+              {muted ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
+              <span>{muted ? '효과음 OFF' : '효과음 ON'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`tabletop-audio-pill ${showSoundPanel ? 'is-active' : ''}`}
+              onClick={() => {
+                setSoundPanelPlacement('corner');
+                setShowSoundPanel((v) => !v);
+                setShowChronicle(false);
+              }}
+              data-sound-settings="true"
+              aria-label="르네상스 음향 테마 및 음량 설정"
+              aria-expanded={showSoundPanel}
+              title={`음향 테마 · 음량 설정 (${getSoundTheme(soundTheme).name})`}
+            >
+              <SlidersHorizontal size={13} aria-hidden="true" />
+              <span>{getSoundTheme(soundTheme).name}</span>
+            </button>
+          </div>
+        </header>
+      ) : (
+        viewMode === 'tv' &&
+        activeRoomCode && (
+          <div className="tv-room-code-badge" data-testid="tv-room-code-badge">
+            <Cast size={13} aria-hidden="true" />
+            <span>방 {activeRoomCode}</span>
+          </div>
+        )
       )}
 
       {isHumanActiveClock && isTurnUrgent && (
@@ -2893,7 +3217,7 @@ export default function App() {
         </aside>
       )}
 
-      {/* SOUND THEME POPOVER (toggled cleanly from bottom dock) */}
+      {/* SOUND THEME POPOVER (toggled from top bar or bottom dock) */}
       {showSoundPanel && (
         <SoundThemePopover
           soundTheme={soundTheme}
@@ -2907,7 +3231,7 @@ export default function App() {
           volume={soundVolume}
           onVolumeChange={handleVolumeChange}
           onClose={() => setShowSoundPanel(false)}
-          placement="dock"
+          placement={soundPanelPlacement}
         />
       )}
 
@@ -3142,6 +3466,7 @@ export default function App() {
             type="button"
             className={`dock-icon-btn ${showSoundPanel ? 'is-active' : ''}`}
             onClick={() => {
+              setSoundPanelPlacement('dock');
               setShowSoundPanel((v) => !v);
               setShowChronicle(false);
             }}
@@ -3181,47 +3506,50 @@ export default function App() {
 
           {!isCastReceiver && (
             <>
-              {confirmRestart ? (
-                <div className="dock-confirm-inline">
-                  <span>재시작?</span>
+              {canControlActiveRoom &&
+                (confirmRestart ? (
+                  <div className="dock-confirm-inline">
+                    <span>재시작?</span>
+                    <button
+                      type="button"
+                      className="dock-confirm-yes"
+                      onClick={() => {
+                        clearPendingAction();
+                        pendingExplicitResetRef.current = true;
+                        autoCancelSentRef.current = false;
+                        setConfirmRestart(false);
+                        setSelectedGems([]);
+                        setReturnSelection({ ...EMPTY_RETURN_SELECTION });
+                        setInspectCard(null);
+                        socket.emit('restart-game', {
+                          trigger: 'explicit-user-restart',
+                          explicitConfirm: true,
+                          roomCode: activeRoomCode || undefined,
+                          hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+                        });
+                      }}
+                    >
+                      확인
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-confirm-no"
+                      onClick={() => setConfirmRestart(false)}
+                    >
+                      취소
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    className="dock-confirm-yes"
-                    onClick={() => {
-                      clearPendingAction();
-                      pendingExplicitResetRef.current = true;
-                      autoCancelSentRef.current = false;
-                      setConfirmRestart(false);
-                      setSelectedGems([]);
-                      setReturnSelection({ ...EMPTY_RETURN_SELECTION });
-                      setInspectCard(null);
-                      socket.emit('restart-game', {
-                        trigger: 'explicit-user-restart',
-                        explicitConfirm: true,
-                      });
-                    }}
+                    className="dock-icon-btn"
+                    onClick={() => setConfirmRestart(true)}
+                    title="새 게임 다시 시작"
+                    aria-label="새 게임 다시 시작"
                   >
-                    확인
+                    <RotateCcw size={18} />
                   </button>
-                  <button
-                    type="button"
-                    className="dock-confirm-no"
-                    onClick={() => setConfirmRestart(false)}
-                  >
-                    취소
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="dock-icon-btn"
-                  onClick={() => setConfirmRestart(true)}
-                  title="새 게임 다시 시작"
-                  aria-label="새 게임 다시 시작"
-                >
-                  <RotateCcw size={18} />
-                </button>
-              )}
+                ))}
 
               <button
                 type="button"
@@ -3235,6 +3563,8 @@ export default function App() {
                   setMcpRoomInfo(null);
                   if (viewMode === 'sandbox') {
                     socket.emit('leave-sandbox');
+                  } else if (viewMode === 'tv') {
+                    socket.emit('leave-tv');
                   } else if (viewMode === 'agent' || partyRoomCodeRef.current) {
                     socket.emit('leave-party-room');
                   }
@@ -3323,26 +3653,39 @@ export default function App() {
         <VictoryModal
           key={`${gameState.roomId || 'match'}-${gameState.winner?.id || 'win'}-${gameState.turnSequence || 0}`}
           winner={gameState.winner}
+          winners={gameState.winners || []}
           players={players}
           myId={playerId}
           muted={muted}
           lastSavedMatchId={gameState.lastSavedMatchId}
           onOpenReplay={(mid) => handleOpenReplayArchive(mid)}
-          onRestart={() => {
-            if (gameState.roomId === 'victory_demo') {
-              launchSandboxGame('pve', 3);
-              return;
-            }
-            pendingExplicitResetRef.current = true;
-            autoCancelSentRef.current = false;
-            socket.emit('restart-game', {
-              trigger: 'end-of-game',
-              explicitConfirm: true,
-            });
-          }}
+          onRestart={
+            canControlActiveRoom
+              ? () => {
+                  if (gameState.roomId === 'victory_demo') {
+                    launchSandboxGame('pve', 3);
+                    return;
+                  }
+                  pendingExplicitResetRef.current = true;
+                  autoCancelSentRef.current = false;
+                  socket.emit('restart-game', {
+                    trigger: 'end-of-game',
+                    explicitConfirm: true,
+                    roomCode: activeRoomCode || undefined,
+                    hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+                  });
+                }
+              : undefined
+          }
           onReturnHome={() => {
             if (gameState.roomId !== 'victory_demo') {
-              socket.emit(viewMode === 'agent' ? 'leave-party-room' : 'leave-sandbox', { playerId });
+              if (viewMode === 'tv') {
+                socket.emit('leave-tv');
+              } else if (viewMode === 'agent') {
+                socket.emit('leave-party-room');
+              } else {
+                socket.emit('leave-sandbox');
+              }
             }
             partyRoomCodeRef.current = '';
             setPartyRoomCode('');

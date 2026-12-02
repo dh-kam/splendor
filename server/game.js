@@ -1,9 +1,10 @@
+import crypto from 'crypto';
 import { LEVEL_1_CARDS, LEVEL_2_CARDS, LEVEL_3_CARDS, NOBLES } from './cards.js';
 
 function shuffle(array) {
   const arr = [...array];
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = crypto.randomInt(i + 1);
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
@@ -12,6 +13,9 @@ function shuffle(array) {
 export const TURN_DURATION_MS = 30000;
 export const AUTO_TURN_DURATION_MS = 10000;
 export const DEFAULT_AGENT_TURN_DURATION_MS = 60000;
+
+export const NON_GOLD_COLORS = new Set(['white', 'blue', 'green', 'red', 'black']);
+export const ALL_GEM_COLOR_SET = new Set(['white', 'blue', 'green', 'red', 'black', 'gold']);
 
 export class SplendorGame {
   constructor() {
@@ -46,13 +50,23 @@ export class SplendorGame {
     this.lastTurnInfo = null;
     this.gameCreated = Date.now();
     this.focusMap = {};
+    this.winner = null;
+    this.winners = [];
   }
 
   setFocus(playerId, cardId) {
-    this.focusMap[playerId] = cardId;
+    if (typeof playerId !== 'string' || !this.players.some((p) => p.id === playerId)) {
+      return false;
+    }
+    if (typeof cardId !== 'string' || !cardId.trim() || cardId.length > 32) {
+      return false;
+    }
+    this.focusMap[playerId] = cardId.trim();
+    return true;
   }
 
   clearFocus(playerId) {
+    if (typeof playerId !== 'string') return;
     delete this.focusMap[playerId];
   }
 
@@ -88,10 +102,22 @@ export class SplendorGame {
     if (idx !== -1) {
       const name = this.players[idx].name;
       this.players.splice(idx, 1);
+      delete this.focusMap[id];
       this.log(`${name} 상인이 퇴장했습니다.`);
       if (this.status === 'playing' && this.players.length < 2) {
         this.status = 'lobby';
+        this.currentPlayerIndex = 0;
+        this.turnStartedAt = null;
+        this.turnDeadlineAt = null;
         this.log(`인원 부족으로 게임이 종료되었습니다.`);
+      } else if (this.players.length > 0) {
+        if (idx < this.currentPlayerIndex) {
+          this.currentPlayerIndex -= 1;
+        } else if (this.currentPlayerIndex >= this.players.length) {
+          this.currentPlayerIndex = 0;
+        }
+      } else {
+        this.currentPlayerIndex = 0;
       }
       return true;
     }
@@ -139,6 +165,8 @@ export class SplendorGame {
 
     this.currentPlayerIndex = 0;
     this.status = 'playing';
+    this.winner = null;
+    this.winners = [];
     this.logs = [];
     this.resetTurnClock();
     this.log(`길드 대전 시작! ${this.players[0].name}의 차례입니다.`);
@@ -193,7 +221,7 @@ export class SplendorGame {
 
   log(message) {
     this.logs.unshift({
-      id: Math.random().toString(36).substr(2, 9),
+      id: crypto.randomBytes(5).toString('hex'),
       time: new Date().toLocaleTimeString(),
       text: message
     });
@@ -210,12 +238,19 @@ export class SplendorGame {
   takeThreeGems(playerId, colors) {
     const turnErr = this.getTurnError(playerId);
     if (turnErr) return { success: false, reason: turnErr };
-    
+    if (!Array.isArray(colors)) {
+      return { success: false, reason: 'Invalid gem colors payload' };
+    }
+
     // Count how many different colors (excluding gold) are available in the bank (count > 0)
     const availableColorsInBank = Object.entries(this.gems)
-      .filter(([color, count]) => color !== 'gold' && count > 0)
+      .filter(([color, count]) => NON_GOLD_COLORS.has(color) && count > 0)
       .map(([color]) => color);
-      
+
+    if (availableColorsInBank.length === 0) {
+      return { success: false, reason: 'No non-gold gems available in bank' };
+    }
+
     const expectedCount = Math.min(3, availableColorsInBank.length);
     if (colors.length !== expectedCount) {
       return { success: false, reason: `Must select exactly ${expectedCount} colors (available colors in bank: ${availableColorsInBank.length})` };
@@ -223,16 +258,19 @@ export class SplendorGame {
     if (new Set(colors).size !== expectedCount) {
       return { success: false, reason: "Colors must be different" };
     }
-    if (colors.includes('gold')) return { success: false, reason: "Cannot select gold" };
 
-    const player = this.getCurrentPlayer();
-
-    // Validate availability
+    // Strict whitelist + availability validation before any mutation
     for (const color of colors) {
-      if (this.gems[color] <= 0) {
+      if (color === 'gold') return { success: false, reason: "Cannot select gold" };
+      if (typeof color !== 'string' || !NON_GOLD_COLORS.has(color)) {
+        return { success: false, reason: `Invalid gem color: ${String(color)}` };
+      }
+      if ((this.gems[color] || 0) <= 0) {
         return { success: false, reason: `No ${color} gems left in bank` };
       }
     }
+
+    const player = this.getCurrentPlayer();
 
     // Execute
     for (const color of colors) {
@@ -255,10 +293,13 @@ export class SplendorGame {
     const turnErr = this.getTurnError(playerId);
     if (turnErr) return { success: false, reason: turnErr };
     if (color === 'gold') return { success: false, reason: "Cannot select gold" };
+    if (typeof color !== 'string' || !NON_GOLD_COLORS.has(color)) {
+      return { success: false, reason: `Invalid gem color: ${String(color)}` };
+    }
 
     const player = this.getCurrentPlayer();
 
-    if (this.gems[color] < 4) {
+    if ((this.gems[color] || 0) < 4) {
       return { success: false, reason: `Must be at least 4 ${color} gems in bank to take 2` };
     }
 
@@ -280,7 +321,7 @@ export class SplendorGame {
   reserveCard(playerId, cardId, tier) {
     const turnErr = this.getTurnError(playerId);
     if (turnErr) return { success: false, reason: turnErr };
-    
+
     const player = this.getCurrentPlayer();
     if (player.reserved.length >= 3) {
       return { success: false, reason: "Cannot reserve more than 3 cards" };
@@ -288,32 +329,35 @@ export class SplendorGame {
 
     let card = null;
     let fromDeck = false;
+    const hasExplicitCardId = typeof cardId === 'string' && cardId.trim().length > 0;
 
-    // Find card on the board
-    for (let t = 1; t <= 3; t++) {
-      const idx = this.board[t].findIndex(c => c.id === cardId);
-      if (idx !== -1) {
-        card = this.board[t][idx];
-        this.board[t].splice(idx, 1);
-        // Replace card on board
-        if (this.decks[t].length > 0) {
-          this.board[t].push(this.decks[t].pop());
+    if (hasExplicitCardId) {
+      // Find exact requested card on the board (never silently fall back to blind deck draw)
+      for (let t = 1; t <= 3; t++) {
+        const idx = this.board[t].findIndex(c => c.id === cardId);
+        if (idx !== -1) {
+          card = this.board[t][idx];
+          this.board[t].splice(idx, 1);
+          // Replace card on board
+          if (this.decks[t].length > 0) {
+            this.board[t].push(this.decks[t].pop());
+          }
+          break;
         }
-        break;
       }
-    }
-
-    // If not on board, draw from top of the deck
-    if (!card && tier && [1, 2, 3].includes(Number(tier))) {
-      if (this.decks[tier].length > 0) {
-        card = this.decks[tier].pop();
+      if (!card) {
+        return { success: false, reason: "Card not found" };
+      }
+    } else if (tier !== null && tier !== undefined && [1, 2, 3].includes(Number(tier))) {
+      // Draw blindly from top of the requested tier deck
+      const deckTier = Number(tier);
+      if (this.decks[deckTier].length > 0) {
+        card = this.decks[deckTier].pop();
         fromDeck = true;
       } else {
         return { success: false, reason: "Deck is empty" };
       }
-    }
-
-    if (!card) {
+    } else {
       return { success: false, reason: "Card not found" };
     }
 
@@ -346,6 +390,9 @@ export class SplendorGame {
   buyCard(playerId, cardId) {
     const turnErr = this.getTurnError(playerId);
     if (turnErr) return { success: false, reason: turnErr };
+    if (typeof cardId !== 'string' || !cardId.trim()) {
+      return { success: false, reason: "Card not found" };
+    }
 
     const player = this.getCurrentPlayer();
     let card = null;
@@ -450,39 +497,53 @@ export class SplendorGame {
     }
     const player = this.getCurrentPlayer();
     if (!player) return { success: false, reason: "Player not found" };
+    if (!gemCounts || typeof gemCounts !== 'object' || Array.isArray(gemCounts)) {
+      return { success: false, reason: "Invalid gemCounts payload" };
+    }
 
-    let totalGems = Object.values(player.gems).reduce((a, b) => a + b, 0);
+    const totalGems = Object.values(player.gems).reduce((a, b) => a + b, 0);
     if (totalGems <= 10) return { success: false, reason: "You do not have more than 10 gems" };
 
-    let returnTotal = Object.values(gemCounts).reduce((a, b) => a + b, 0);
+    // Strict key whitelist & non-negative integer validation (prevents negative gem minting & NaN corruption)
+    const cleanCounts = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
+    let returnTotal = 0;
+    for (const [color, rawVal] of Object.entries(gemCounts)) {
+      if (!ALL_GEM_COLOR_SET.has(color)) {
+        return { success: false, reason: `Invalid gem color: ${color}` };
+      }
+      if (typeof rawVal !== 'number' || !Number.isInteger(rawVal) || rawVal < 0) {
+        return { success: false, reason: `Gem return count for ${color} must be a non-negative integer` };
+      }
+      if (player.gems[color] < rawVal) {
+        return { success: false, reason: `You don't have enough ${color} gems to return` };
+      }
+      cleanCounts[color] = rawVal;
+      returnTotal += rawVal;
+    }
+
     if (totalGems - returnTotal !== 10) {
       return { success: false, reason: "Must return enough gems to have exactly 10" };
     }
 
-    // Validate player actually has these gems
-    for (const color in gemCounts) {
-      if (player.gems[color] < gemCounts[color]) {
-        return { success: false, reason: `You don't have enough ${color} gems to return` };
+    // Execute return using validated cleanCounts only
+    for (const color of ALL_GEM_COLOR_SET) {
+      if (cleanCounts[color] > 0) {
+        player.gems[color] -= cleanCounts[color];
+        this.gems[color] += cleanCounts[color];
       }
     }
 
-    // Execute return
-    for (const color in gemCounts) {
-      player.gems[color] -= gemCounts[color];
-      this.gems[color] += gemCounts[color];
-    }
-
     this.log(`${player.name}: 보석 ${returnTotal}개 반납 완료`);
-    
+
     // Clear flag and advance turn
     delete player.requiresGemReturn;
     this.endTurn();
-    
+
     return {
       success: true,
       action: {
         type: 'return-gems',
-        gemCounts: { ...gemCounts },
+        gemCounts: { ...cleanCounts },
         returnTotal,
       },
       visitedNobles: [],
@@ -508,8 +569,9 @@ export class SplendorGame {
   }
 
   checkNobles(player) {
+    // Official Splendor rule: at most ONE noble can visit per turn even if multiple qualify.
     const eligibleNobles = [];
-    for (let i = this.nobles.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.nobles.length; i++) {
       const noble = this.nobles[i];
       let eligible = true;
       for (const color in noble.cost) {
@@ -521,13 +583,14 @@ export class SplendorGame {
       if (eligible) {
         eligibleNobles.push(noble);
         this.nobles.splice(i, 1); // Remove from board
+        break;
       }
     }
 
     for (const noble of eligibleNobles) {
       player.nobles.push(noble);
       player.points += noble.points;
-      this.log(`귀족 후원! ${player.name} +3 PV 획득!`);
+      this.log(`귀족 후원! ${player.name} +${noble.points} PV 획득!`);
     }
     return eligibleNobles;
   }
@@ -550,25 +613,35 @@ export class SplendorGame {
     this.currentPlayerIndex = (this.currentPlayerIndex + 1) % this.players.length;
 
     if (this.currentPlayerIndex === 0) {
-      const winners = this.players.filter(p => p.points >= 15);
-      if (winners.length > 0) {
-        let bestPlayer = winners[0];
-        for (let i = 1; i < winners.length; i++) {
-          const p = winners[i];
-          if (p.points > bestPlayer.points) {
-            bestPlayer = p;
-          } else if (p.points === bestPlayer.points) {
-            if (p.cards.length < bestPlayer.cards.length) {
-              bestPlayer = p;
+      const qualifiers = this.players.filter(p => p.points >= 15);
+      if (qualifiers.length > 0) {
+        let bestPlayers = [qualifiers[0]];
+        for (let i = 1; i < qualifiers.length; i++) {
+          const p = qualifiers[i];
+          const best = bestPlayers[0];
+          if (p.points > best.points) {
+            bestPlayers = [p];
+          } else if (p.points === best.points) {
+            if (p.cards.length < best.cards.length) {
+              bestPlayers = [p];
+            } else if (p.cards.length === best.cards.length) {
+              bestPlayers.push(p);
             }
           }
         }
+        const bestPlayer = bestPlayers[0];
         this.status = 'finished';
         this.winner = bestPlayer;
+        this.winners = bestPlayers;
         this.turnStartedAt = null;
         this.turnDeadlineAt = null;
         this.turnSequence += 1;
-        this.log(`게임 종료! ${bestPlayer.name} 최종 우승 (${bestPlayer.points} PV)`);
+        if (bestPlayers.length > 1) {
+          const names = bestPlayers.map((p) => p.name).join(', ');
+          this.log(`게임 종료! ${names} 공동 우승 (${bestPlayer.points} PV, 카드 ${bestPlayer.cards.length}장)`);
+        } else {
+          this.log(`게임 종료! ${bestPlayer.name} 최종 우승 (${bestPlayer.points} PV)`);
+        }
         return;
       }
     }

@@ -268,16 +268,40 @@ export function reconstructReplayFrame(replay, rawStepIndex = 0) {
 function findCommentaryForStep(replay, stepIndex, currentTurn) {
   const list = Array.isArray(replay?.commentary) ? replay.commentary : [];
   if (list.length === 0 || stepIndex === 0 || !currentTurn) return null;
-  // Direct turnNumber match if present
-  const byTurn = list.find((c) => c.turnNumber === currentTurn.turnNumber);
+
+  // 1. Direct turnNumber match (demo replays & enriched live replays)
+  const byTurn = list.find(
+    (c) => typeof c.turnNumber === 'number' && c.turnNumber > 0 && c.turnNumber === currentTurn.turnNumber
+  );
   if (byTurn) return byTurn;
-  // Otherwise match closest commentary created between prev turn and this turn
+
+  // 2. Direct turnSequence match (live server RoomManager.addCommentary schema)
+  if (typeof currentTurn.turnSequence === 'number') {
+    const bySeq = list.find(
+      (c) => typeof c.turnSequence === 'number' && c.turnSequence === currentTurn.turnSequence
+    );
+    if (bySeq) return bySeq;
+  }
+
+  // 3. Timestamp window fallback (supports both `timestamp` ISO string and `createdAt`,
+  //    skipping entries explicitly tagged for a different turnNumber/turnSequence)
   if (currentTurn.timestamp) {
     const currTs = Date.parse(currentTurn.timestamp);
     const prevTurn = stepIndex > 1 ? replay.turns[stepIndex - 2] : null;
     const prevTs = prevTurn?.timestamp ? Date.parse(prevTurn.timestamp) : 0;
     const matched = list.find((c) => {
-      const ts = typeof c.createdAt === 'number' ? c.createdAt : Date.parse(c.createdAt || '');
+      if (typeof c.turnNumber === 'number' && c.turnNumber > 0 && c.turnNumber !== currentTurn.turnNumber) {
+        return false;
+      }
+      if (
+        typeof c.turnSequence === 'number' &&
+        typeof currentTurn.turnSequence === 'number' &&
+        c.turnSequence !== currentTurn.turnSequence
+      ) {
+        return false;
+      }
+      const rawTs = c.timestamp ?? c.createdAt;
+      const ts = typeof rawTs === 'number' ? rawTs : Date.parse(rawTs || '');
       return !Number.isNaN(ts) && ts > prevTs && ts <= currTs + 4000;
     });
     if (matched) return matched;

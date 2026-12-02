@@ -4,10 +4,18 @@ import { createMatchRecorder } from './replayStore.js';
 
 export const LOCAL_ROOM_ID = 'local-table';
 export const MAX_PARTY_PLAYERS = 4;
+export const MAX_ROOMS = 200;
+export const MAX_WAITERS_PER_ROOM = 16;
+const PLAYER_ID_RE = /^[a-zA-Z0-9_-]{2,48}$/;
+const SANDBOX_ID_RE = /^[a-zA-Z0-9_:-]{2,64}$/;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PARTY_AI_NAMES = ['로렌초 (AI)', '베아트리체 (AI)', '코시모 (AI)'];
 const AGENT_DEFAULT_NAMES = ['에이전트 알파', '에이전트 베타', '에이전트 감마', '에이전트 델타'];
 const VALID_COMMENTARY_TONES = new Set(['normal', 'hype', 'analysis', 'turning-point']);
+
+export function isValidPlayerId(raw) {
+  return typeof raw === 'string' && PLAYER_ID_RE.test(raw);
+}
 
 export function generateOpaqueToken() {
   return crypto.randomBytes(24).toString('hex');
@@ -52,13 +60,13 @@ export function generateRoomCode(existingIds = new Set()) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     let code = '';
     for (let i = 0; i < 6; i += 1) {
-      code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+      code += ROOM_CODE_ALPHABET[crypto.randomInt(ROOM_CODE_ALPHABET.length)];
     }
     if (!existingIds.has(`party:${code}`)) {
       return code;
     }
   }
-  return `SP${Date.now().toString(36).toUpperCase().slice(-4)}`;
+  return `SP${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
 /**
@@ -108,7 +116,8 @@ export function canResetRoom(
  *  - 'local': legacy single shared TV + mobile table room
  */
 export class RoomManager {
-  constructor() {
+  constructor({ maxRooms = MAX_ROOMS } = {}) {
+    this.maxRooms = maxRooms;
     this.rooms = new Map();
     this.ensureRoom(LOCAL_ROOM_ID, 'local');
   }
@@ -128,7 +137,9 @@ export class RoomManager {
         hostId: meta.hostId || null,
         hostToken: generateOpaqueToken(),
         commentatorToken: generateOpaqueToken(),
-        seatTokens: new Map(), // playerId -> opaque token
+        seatTokens: new Map(), // playerId -> opaque MCP seat token
+        sessionTokens: new Map(), // playerId -> opaque socket reconnection/auth token
+        disconnectTimers: new Map(), // playerId -> timeout handle
         maxPlayers: meta.maxPlayers || MAX_PARTY_PLAYERS,
         game,
         sessions: new Map(), // playerId -> { name, socketId }
@@ -142,11 +153,53 @@ export class RoomManager {
         scheduledTimeoutKey: null,
         idlePauseTimer: null,
         leftToSetup: false,
+        closed: false,
         lastActivityAt: Date.now(),
       };
       this.rooms.set(roomId, room);
     }
     return room;
+  }
+
+  issueSessionToken(room, playerId) {
+    if (!room || !playerId) return null;
+    const token = generateOpaqueToken();
+    room.sessionTokens.set(playerId, token);
+    return token;
+  }
+
+  verifySessionToken(room, playerId, providedToken) {
+    if (!room || !playerId) return false;
+    const expected = room.sessionTokens.get(playerId);
+    if (!expected) return false;
+    return constantTimeTokenEqual(providedToken, expected);
+  }
+
+  clearDisconnectTimer(room, playerId) {
+    if (!room?.disconnectTimers || !playerId) return;
+    const t = room.disconnectTimers.get(playerId);
+    if (t) {
+      clearTimeout(t);
+      room.disconnectTimers.delete(playerId);
+    }
+  }
+
+  clearAllDisconnectTimers(room) {
+    if (!room?.disconnectTimers) return;
+    for (const timer of room.disconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    room.disconnectTimers.clear();
+  }
+
+  closeRoom(room) {
+    if (!room) return;
+    room.closed = true;
+    this.clearTurnTimers(room);
+    this.clearIdlePauseTimer(room);
+    this.clearAllDisconnectTimers(room);
+    this.rooms.delete(room.id);
+    this.notifyTurnWaiters(room);
   }
 
   getRoom(roomId) {
@@ -175,51 +228,81 @@ export class RoomManager {
    * Automatically seats the host as Player 1 (1 / 4).
    */
   createPartyRoom({ hostPlayerId, hostName = '', socketId = null, roomCode = null } = {}) {
-    if (!hostPlayerId) {
-      return { ok: false, reason: 'missing-host', message: '호스트 플레이어 정보가 필요합니다.' };
+    if (!hostPlayerId || !isValidPlayerId(hostPlayerId)) {
+      return { ok: false, reason: 'missing-host', message: '유효한 호스트 플레이어 정보가 필요합니다.' };
     }
-    const cleanCode = normalizeRoomCode(roomCode) || generateRoomCode(new Set(this.rooms.keys()));
-    const roomId = `party:${cleanCode}`;
-    const existing = this.getRoom(roomId);
-    if (existing) {
-      this.clearTurnTimers(existing);
-      this.clearIdlePauseTimer(existing);
-      this.rooms.delete(roomId);
+    if (this.rooms.size >= this.maxRooms) {
+      return { ok: false, reason: 'server-room-limit', message: '현재 활성 방이 너무 많습니다. 잠시 후 다시 시도해 주세요.' };
     }
 
+    let cleanCode;
+    if (roomCode !== null && roomCode !== undefined && String(roomCode).trim() !== '') {
+      cleanCode = normalizeRoomCode(String(roomCode));
+      if (!cleanCode) {
+        return { ok: false, reason: 'invalid-room-code', message: '방 코드는 4~10자리 영문/숫자여야 합니다.' };
+      }
+      if (this.getRoom(`party:${cleanCode}`)) {
+        return { ok: false, reason: 'room-code-taken', message: '이미 사용 중인 방 코드입니다.' };
+      }
+    } else {
+      cleanCode = generateRoomCode(new Set(this.rooms.keys()));
+      if (this.getRoom(`party:${cleanCode}`)) {
+        return { ok: false, reason: 'room-code-taken', message: '방 코드 생성에 충돌이 발생했습니다. 다시 시도해 주세요.' };
+      }
+    }
+
+    const roomId = `party:${cleanCode}`;
     const room = this.ensureRoom(roomId, 'party', {
       roomCode: cleanCode,
       hostId: hostPlayerId,
       maxPlayers: MAX_PARTY_PLAYERS,
     });
-    const cleanName = (hostName || '').trim() || '베네치아 상인';
+    const cleanName = sanitizeDisplayText(hostName, 24) || '베네치아 상인';
     room.game.addPlayer(hostPlayerId, cleanName);
     room.sessions.set(hostPlayerId, { name: cleanName, socketId });
+    const sessionToken = this.issueSessionToken(room, hostPlayerId);
     room.lastActivityAt = Date.now();
-    return { ok: true, room, roomCode: cleanCode };
+    return { ok: true, room, roomCode: cleanCode, sessionToken };
   }
 
   /**
    * Joins or reconnects a player into a room-code party session (max 4 total: host + 3 guests).
+   * Reconnecting to an existing playerId requires that seat's opaque sessionToken to prevent hijacking.
    */
-  joinPartyRoom(rawCode, { playerId, name = '', socketId = null, isAi = false } = {}) {
+  joinPartyRoom(rawCode, { playerId, name = '', socketId = null, isAi = false, sessionToken = null } = {}) {
     const room = this.getPartyRoomByCode(rawCode);
     if (!room) {
       return { ok: false, reason: 'room-not-found', message: '해당 방 코드를 찾을 수 없습니다.' };
     }
-    if (!playerId) {
-      return { ok: false, reason: 'missing-player', message: '플레이어 정보가 필요합니다.' };
+    if (!playerId || !isValidPlayerId(playerId)) {
+      return { ok: false, reason: 'missing-player', message: '유효한 플레이어 정보가 필요합니다.' };
     }
 
-    const cleanName = (name || '').trim() || `상인 ${room.game.players.length + 1}`;
+    const cleanName = sanitizeDisplayText(name, 24) || `상인 ${room.game.players.length + 1}`;
     const existingPlayer = room.game.players.find((p) => p.id === playerId);
     if (existingPlayer) {
+      const existingSession = room.sessions.get(playerId);
+      const sameSocket = Boolean(socketId && existingSession?.socketId === socketId);
+      const tokenValid = this.verifySessionToken(room, playerId, sessionToken);
+      if (!sameSocket && !tokenValid) {
+        return {
+          ok: false,
+          reason: 'unauthorized-reconnect',
+          message: '기존 플레이어 좌석에 재접속할 권한이 없습니다.',
+        };
+      }
+      this.clearDisconnectTimer(room, playerId);
       if (cleanName && room.game.status === 'lobby') {
         existingPlayer.name = cleanName;
       }
       room.sessions.set(playerId, { name: existingPlayer.name, socketId });
       room.lastActivityAt = Date.now();
-      return { ok: true, room, reconnected: true };
+      return {
+        ok: true,
+        room,
+        reconnected: true,
+        sessionToken: room.sessionTokens.get(playerId) || null,
+      };
     }
 
     if (room.game.status !== 'lobby') {
@@ -243,8 +326,9 @@ export class RoomManager {
     const added = room.game.players.find((p) => p.id === playerId);
     if (added) added.isAi = Boolean(isAi);
     room.sessions.set(playerId, { name: cleanName, socketId });
+    const issuedToken = isAi ? null : this.issueSessionToken(room, playerId);
     room.lastActivityAt = Date.now();
-    return { ok: true, room, reconnected: false };
+    return { ok: true, room, reconnected: false, sessionToken: issuedToken };
   }
 
   /**
@@ -255,7 +339,7 @@ export class RoomManager {
     if (!room) {
       return { ok: false, reason: 'room-not-found', message: '파티 방을 찾을 수 없습니다.' };
     }
-    if (room.hostId && requesterId && room.hostId !== requesterId) {
+    if (room.hostId && room.hostId !== requesterId) {
       return { ok: false, reason: 'not-host', message: '방장만 AI 상인을 추가할 수 있습니다.' };
     }
     if (room.game.status !== 'lobby') {
@@ -267,7 +351,7 @@ export class RoomManager {
     }
 
     const existingAiCount = room.game.players.filter((p) => p.isAi).length;
-    const aiId = `party_ai_${existingAiCount + 1}_${Date.now().toString(36).slice(-3)}`;
+    const aiId = `party_ai_${existingAiCount + 1}_${crypto.randomBytes(2).toString('hex')}`;
     const aiName = PARTY_AI_NAMES[existingAiCount % PARTY_AI_NAMES.length];
     return this.joinPartyRoom(room.roomCode, {
       playerId: aiId,
@@ -285,7 +369,7 @@ export class RoomManager {
     if (!room) {
       return { ok: false, reason: 'room-not-found', message: '파티 방을 찾을 수 없습니다.' };
     }
-    if (room.hostId && requesterId && room.hostId !== requesterId) {
+    if (room.hostId && room.hostId !== requesterId) {
       return { ok: false, reason: 'not-host', message: '방장만 게임을 시작할 수 있습니다.' };
     }
     if (room.game.status !== 'lobby') {
@@ -319,14 +403,30 @@ export class RoomManager {
     socketId = null,
     roomCode = null,
   } = {}) {
-    const cleanCode = normalizeRoomCode(roomCode) || generateRoomCode(new Set(this.rooms.keys()));
-    const roomId = `party:${cleanCode}`;
-    const existing = this.getRoom(roomId);
-    if (existing) {
-      this.clearTurnTimers(existing);
-      this.clearIdlePauseTimer(existing);
-      this.rooms.delete(roomId);
+    if (hostPlayerId && !isValidPlayerId(hostPlayerId)) {
+      return { ok: false, reason: 'invalid-host', message: '유효하지 않은 호스트 ID입니다.' };
     }
+    if (this.rooms.size >= this.maxRooms) {
+      return { ok: false, reason: 'server-room-limit', message: '현재 활성 방이 너무 많습니다. 잠시 후 다시 시도해 주세요.' };
+    }
+
+    let cleanCode;
+    if (roomCode !== null && roomCode !== undefined && String(roomCode).trim() !== '') {
+      cleanCode = normalizeRoomCode(String(roomCode));
+      if (!cleanCode) {
+        return { ok: false, reason: 'invalid-room-code', message: '방 코드는 4~10자리 영문/숫자여야 합니다.' };
+      }
+      if (this.getRoom(`party:${cleanCode}`)) {
+        return { ok: false, reason: 'room-code-taken', message: '이미 사용 중인 방 코드입니다.' };
+      }
+    } else {
+      cleanCode = generateRoomCode(new Set(this.rooms.keys()));
+      if (this.getRoom(`party:${cleanCode}`)) {
+        return { ok: false, reason: 'room-code-taken', message: '방 코드 생성에 충돌이 발생했습니다. 다시 시도해 주세요.' };
+      }
+    }
+
+    const roomId = `party:${cleanCode}`;
 
     const parsedDuration =
       agentTurnDurationMs === 0
@@ -349,8 +449,10 @@ export class RoomManager {
     });
 
     const seatSummary = [];
+    const usedPlayerIds = new Set();
     let aiIdx = 0;
     let agentIdx = 0;
+    let hostHumanAssigned = false;
 
     requestedSeats.forEach((seat, idx) => {
       const rawType = seat?.seatType;
@@ -359,18 +461,37 @@ export class RoomManager {
           ? rawType
           : 'mcp-agent';
 
-      let pid = seat?.playerId;
-      if (!pid) {
-        if (seatType === 'human' && idx === 0 && hostPlayerId) {
-          pid = hostPlayerId;
-        } else if (seatType === 'mcp-agent') {
-          pid = `agent_${idx + 1}_${crypto.randomBytes(2).toString('hex')}`;
+      // When a human host creates a room with 2+ human seats, seat the host in the first human slot
+      // and leave additional human seats as open lobby slots so real guests can join via roomCode/QR.
+      if (seatType === 'human' && hostPlayerId) {
+        if (hostHumanAssigned) {
+          seatSummary.push({
+            seatIndex: idx,
+            playerId: null,
+            name: sanitizeDisplayText(seat?.name, 24) || `초대 상인 ${idx + 1}`,
+            seatType: 'human',
+            openSlot: true,
+            token: null,
+          });
+          return;
+        }
+        hostHumanAssigned = true;
+      }
+
+      let pid = seat?.playerId && isValidPlayerId(seat.playerId) ? seat.playerId : null;
+      if (seatType === 'human' && hostPlayerId && !pid) {
+        pid = hostPlayerId;
+      }
+      if (!pid || usedPlayerIds.has(pid)) {
+        if (seatType === 'mcp-agent') {
+          pid = `agent_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`;
         } else if (seatType === 'builtin-ai') {
-          pid = `ai_${idx + 1}_${crypto.randomBytes(2).toString('hex')}`;
+          pid = `ai_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`;
         } else {
-          pid = `human_${idx + 1}_${crypto.randomBytes(2).toString('hex')}`;
+          pid = `human_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`;
         }
       }
+      usedPlayerIds.add(pid);
 
       let name = sanitizeDisplayText(seat?.name, 24);
       if (!name) {
@@ -384,7 +505,7 @@ export class RoomManager {
         }
       }
 
-      room.game.addPlayer(pid, name, {
+      const addedOk = room.game.addPlayer(pid, name, {
         seatType,
         isAi: seatType === 'builtin-ai',
         agentMeta:
@@ -392,6 +513,9 @@ export class RoomManager {
             ? { model: null, clientName: null, connected: false, connectedAt: null }
             : null,
       });
+      if (!addedOk) {
+        return;
+      }
 
       let seatToken = null;
       if (seatType === 'mcp-agent' || (seatType === 'human' && pid === hostPlayerId)) {
@@ -401,6 +525,9 @@ export class RoomManager {
 
       if (seatType === 'human' && pid === hostPlayerId && socketId) {
         room.sessions.set(pid, { name, socketId });
+      }
+      if (seatType === 'human') {
+        this.issueSessionToken(room, pid);
       }
 
       seatSummary.push({
@@ -412,12 +539,17 @@ export class RoomManager {
       });
     });
 
+    const hostSessionToken = hostPlayerId
+      ? room.sessionTokens.get(hostPlayerId) || this.issueSessionToken(room, hostPlayerId)
+      : null;
+
     room.lastActivityAt = Date.now();
     return {
       ok: true,
       room,
       roomCode: cleanCode,
       hostToken: room.hostToken,
+      hostSessionToken,
       commentatorToken: room.commentatorToken,
       agentTurnDurationMs: parsedDuration,
       seats: seatSummary,
@@ -462,6 +594,12 @@ export class RoomManager {
     if (!player) {
       return { ok: false, reason: 'seat-not-found', message: '좌석을 찾을 수 없습니다.' };
     }
+    if (player.seatType !== 'mcp-agent') {
+      return { ok: false, reason: 'not-agent-seat', message: 'MCP 에이전트 전용 좌석만 연결할 수 있습니다.' };
+    }
+    if (room.game.status === 'finished') {
+      return { ok: false, reason: 'match-finished', message: '이미 종료된 대국에는 좌석을 연결할 수 없습니다.' };
+    }
 
     const cleanName = sanitizeDisplayText(agentName, 24);
     if (cleanName) {
@@ -502,6 +640,7 @@ export class RoomManager {
       text: cleanText,
       tone: cleanTone,
       turnSequence: turnSequence ?? room.game.turnSequence,
+      turnNumber: room.matchRecorder?.turns?.length || 0,
     };
     room.commentary.push(entry);
     if (room.commentary.length > 80) {
@@ -523,11 +662,12 @@ export class RoomManager {
 
   /**
    * Waits until it is `playerId`'s turn, the match finishes, or `timeoutMs` elapses.
+   * Supports an optional AbortSignal so disconnected HTTP clients immediately free their waiter slot.
    */
-  waitForPlayerTurn(room, playerId, timeoutMs = 25000) {
+  waitForPlayerTurn(room, playerId, timeoutMs = 25000, { signal = null } = {}) {
     const cleanTimeout = Math.min(30000, Math.max(500, Number(timeoutMs) || 25000));
     const isReady = () => {
-      if (!room || !room.game) return 'room-closed';
+      if (!room || room.closed || !room.game) return 'room-closed';
       if (room.game.status === 'finished') return 'finished';
       if (room.game.status === 'playing' && room.game.getCurrentPlayer()?.id === playerId) {
         return 'your-turn';
@@ -535,39 +675,56 @@ export class RoomManager {
       return null;
     };
 
+    if (signal?.aborted) {
+      return Promise.resolve({ reason: 'aborted' });
+    }
+
     const immediate = isReady();
     if (immediate) return Promise.resolve({ reason: immediate });
 
+    if (room.turnWaiters.size >= MAX_WAITERS_PER_ROOM) {
+      return Promise.resolve({ reason: 'too-many-waiters' });
+    }
+
     return new Promise((resolve) => {
       let settled = false;
-      const waiter = {
-        check: () => {
-          if (settled) return;
-          const r = isReady();
-          if (r) {
-            settled = true;
-            clearTimeout(timer);
-            room.turnWaiters.delete(waiter);
-            resolve({ reason: r });
-          }
-        },
+      const cleanup = () => {
+        clearTimeout(timer);
+        room.turnWaiters.delete(waiter);
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
       };
-      const timer = setTimeout(() => {
+      const finish = (reason) => {
         if (settled) return;
         settled = true;
-        room.turnWaiters.delete(waiter);
-        resolve({ reason: 'timeout' });
-      }, cleanTimeout);
+        cleanup();
+        resolve({ reason });
+      };
+      const waiter = {
+        check: () => {
+          const r = isReady();
+          if (r) finish(r);
+        },
+      };
+      const onAbort = () => finish('aborted');
+      const timer = setTimeout(() => finish('timeout'), cleanTimeout);
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
       room.turnWaiters.add(waiter);
     });
   }
 
   /**
-   * Lists public summaries of active rooms (never exposes tokens or private reserved cards).
+   * Lists public summaries of active rooms (never exposes tokens, private reserved cards,
+   * or invite-only friend party room codes).
    */
   listPublicRooms() {
     const result = [];
     for (const room of this.rooms.values()) {
+      // Only expose MCP Agent rooms and the shared local table; keep private friend party roomCodes unlisted
+      if (room.kind === 'party' && room.mode !== 'agent') continue;
       if (room.kind !== 'party' && room.kind !== 'local') continue;
       result.push({
         roomId: room.id,
@@ -629,11 +786,12 @@ export class RoomManager {
 
   /**
    * Resolves a canonical sandbox room ID scoped to the caller's tab/session.
+   * Enforces strict charset & length bounds to prevent oversized/injection keys.
    */
   resolveSandboxRoomId(rawRoomId, fallbackKey) {
     const clean = typeof rawRoomId === 'string' ? rawRoomId.trim() : '';
     const suffix = clean || (typeof fallbackKey === 'string' ? fallbackKey.trim() : '');
-    if (!suffix) return null;
+    if (!suffix || !SANDBOX_ID_RE.test(suffix)) return null;
     return suffix.startsWith('sandbox:') ? suffix : `sandbox:${suffix}`;
   }
 
@@ -654,13 +812,30 @@ export class RoomManager {
       explicitConfirm = false,
     } = {}
   ) {
+    if (!roomId) {
+      return { room: null, reset: false, reason: 'invalid-room-id' };
+    }
     const existing = this.getRoom(roomId);
+    if (!existing && this.rooms.size >= this.maxRooms) {
+      return { room: null, reset: false, reason: 'server-room-limit' };
+    }
+    // Enforce sandbox room ownership for BOTH pve (ownerPlayerId) and spec (ownerPlayerId / ownerSocketId)
+    if (existing && existing.kind === 'sandbox') {
+      if (existing.ownerPlayerId) {
+        if (!playerId || existing.ownerPlayerId !== playerId) {
+          return { room: null, reset: false, reason: 'sandbox-ownership-mismatch' };
+        }
+      } else if (existing.ownerSocketId && socketId && existing.ownerSocketId !== socketId) {
+        return { room: null, reset: false, reason: 'sandbox-ownership-mismatch' };
+      }
+    }
     const guard = canResetRoom(existing, { trigger, explicitConfirm });
     if (!guard.allowed && existing) {
       if (playerId && existing.game.players.some((p) => p.id === playerId)) {
         const p = existing.game.players.find((pl) => pl.id === playerId);
         existing.sessions.set(playerId, { name: p.name, socketId });
       }
+      if (socketId) existing.ownerSocketId = socketId;
       existing.lastActivityAt = Date.now();
       return { room: existing, reset: false, reason: guard.reason };
     }
@@ -677,10 +852,13 @@ export class RoomManager {
     room.lastActivityAt = Date.now();
 
     const totalPlayers = count === 4 ? 4 : 3;
-    if (room.mode === 'pve' && playerId) {
-      const cleanName = (playerName || '').trim() || '나 (상인)';
-      game.addPlayer(playerId, cleanName);
-      room.sessions.set(playerId, { name: cleanName, socketId });
+    const validHumanId = playerId && isValidPlayerId(playerId) ? playerId : null;
+    room.ownerPlayerId = validHumanId || room.ownerPlayerId || null;
+    room.ownerSocketId = socketId || room.ownerSocketId || null;
+    if (room.mode === 'pve' && validHumanId) {
+      const cleanName = sanitizeDisplayText(playerName, 24) || '나 (상인)';
+      game.addPlayer(validHumanId, cleanName);
+      room.sessions.set(validHumanId, { name: cleanName, socketId });
       const aiNames = ['로렌초 (AI)', '베아트리체 (AI)', '코시모 (AI)'];
       for (let i = 0; i < totalPlayers - 1; i++) {
         const aiId = `sandbox_ai${i + 1}`;
@@ -761,9 +939,7 @@ export class RoomManager {
       if (activeRoomIds.has(roomId)) continue;
       const threshold = room.kind === 'party' ? maxPartyIdleMs : maxIdleMs;
       if (now - room.lastActivityAt > threshold) {
-        this.clearTurnTimers(room);
-        this.clearIdlePauseTimer(room);
-        this.rooms.delete(roomId);
+        this.closeRoom(room);
       }
     }
   }

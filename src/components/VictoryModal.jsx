@@ -309,6 +309,7 @@ function VictoryCelebrationCanvas({ finaleBurstTrigger = 0 }) {
 
 export function VictoryModal({
   winner,
+  winners = [],
   players,
   myId,
   muted = false,
@@ -317,8 +318,8 @@ export function VictoryModal({
   onRestart,
   onReturnHome,
 }) {
-  const plan = useMemo(() => buildVictoryTallyPlan(winner, players), [winner, players]);
-  const isHumanWinner = Boolean(plan.winner && plan.winner.id === myId);
+  const plan = useMemo(() => buildVictoryTallyPlan(winner, players, winners), [winner, players, winners]);
+  const isHumanWinner = Boolean(myId && plan.coWinnerIds?.has(myId));
   const winnerPortrait = getPlayerPortrait(plan.winner, plan.winnerSeatIndex);
 
   const [displayPoints, setDisplayPoints] = useState(0);
@@ -410,7 +411,7 @@ export function VictoryModal({
             RENAISSANCE GUILD CHAMPION
             <Sparkles size={13} aria-hidden="true" />
           </span>
-          <h2 className="victory-winner-title">{plan.winnerName} 승리!</h2>
+          <h2 className="victory-winner-title">{plan.winnerHeadline}</h2>
         </div>
 
         {/* Animated Victory Point Tally Showcase */}
@@ -450,7 +451,7 @@ export function VictoryModal({
               0,
               players.findIndex((pl) => pl.id === p.id)
             );
-            const isWin = p.id === plan.winner.id;
+            const isWin = plan.coWinnerIds ? plan.coWinnerIds.has(p.id) : p.id === plan.winner.id;
             return (
               <div
                 key={p.id}
@@ -459,7 +460,7 @@ export function VictoryModal({
               >
                 <div className="victory-row-left">
                   <span className={`victory-rank-badge ${isWin ? 'is-first' : ''}`}>
-                    {idx + 1}위
+                    {isWin ? '1위' : `${idx + 1}위`}
                   </span>
                   <img
                     src={getPlayerPortrait(p, seatIdx)}
@@ -479,13 +480,15 @@ export function VictoryModal({
 
         {/* Action Buttons */}
         <div className="victory-actions">
-          <button
-            type="button"
-            className="btn-gilded-primary"
-            onClick={onRestart}
-          >
-            <RotateCcw size={17} aria-hidden="true" /> 다시 대전하기
-          </button>
+          {typeof onRestart === 'function' && (
+            <button
+              type="button"
+              className="btn-gilded-primary"
+              onClick={onRestart}
+            >
+              <RotateCcw size={17} aria-hidden="true" /> 다시 대전하기
+            </button>
+          )}
           {typeof onOpenReplay === 'function' && lastSavedMatchId && (
             <button
               type="button"

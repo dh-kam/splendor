@@ -88,8 +88,8 @@ Every completed match is permanently archived as structured JSON in the server's
 - \`action\` (type, card details, gems taken/paid/returned, gotGold)
 - \`thinkingMs\`, \`remainingMsAtAction\`, \`wasTimeoutAuto\`
 - \`rationale\` (the agent's stated reasoning at the time of the move)
-- \`preState\` & \`postState\` (player points, discounts, gem totals, reserved cards, board snapshot)
-- \`strategicFlags\` (e.g., \`missed-high-pv-buy\`, \`gem-cap-overflow\`, \`noble-visit\`, \`blocking-reserve\`, \`final-round-trigger\`, \`timeout-auto\`)
+- \`preActor\`, \`postActor\`, \`postBoard\`, \`standingsSnapshot\` (player points, discounts, gem totals, reserved IDs, board snapshot)
+- \`strategicFlags\` (e.g., \`missed-high-pv-buy\`, \`gem-cap-overflow\`, \`noble-visit\`, \`high-pv-buy\`, \`reserve-converted\`, \`final-round-trigger\`, \`timeout-auto\`)
 
 ## 3. How to Conduct an AI Self-Review
 1. Call \`analyze_match_replay(matchId)\` to inspect:

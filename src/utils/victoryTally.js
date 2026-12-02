@@ -33,7 +33,7 @@ export function createSeededRandom(seed = 1509) {
  * Computes winner breakdown, Splendor-rule ranked standings, and a decelerating ceremonial
  * point-tally schedule (in ms from start of tally) for counting 1..totalPoints.
  */
-export function buildVictoryTallyPlan(winner, players = []) {
+export function buildVictoryTallyPlan(winner, players = [], winners = []) {
   const safePlayers = Array.isArray(players) ? players : [];
   const standings = [...safePlayers].sort(
     (a, b) => (b.points || 0) - (a.points || 0) || (a.cardCount || 0) - (b.cardCount || 0)
@@ -50,6 +50,19 @@ export function buildVictoryTallyPlan(winner, players = []) {
       nobles: [],
       isAi: false,
     };
+
+  const coWinnerList =
+    Array.isArray(winners) && winners.length > 1
+      ? winners
+          .map((w) => safePlayers.find((p) => p.id === w?.id) || w)
+          .filter(Boolean)
+      : [resolvedWinner];
+  const isSharedVictory = coWinnerList.length > 1;
+  const coWinnerIds = new Set(coWinnerList.map((w) => w.id));
+  const cleanWinnerName = (resolvedWinner.name || '승리자').replace(' (AI)', '').trim();
+  const winnerHeadline = isSharedVictory
+    ? `${coWinnerList.map((w) => (w.name || '승리자').replace(' (AI)', '').trim()).join(' · ')} 공동 우승!`
+    : `${cleanWinnerName} 승리!`;
 
   const winnerSeatIndex = Math.max(
     0,
@@ -92,7 +105,11 @@ export function buildVictoryTallyPlan(winner, players = []) {
 
   return {
     winner: resolvedWinner,
-    winnerName: (resolvedWinner.name || '승리자').replace(' (AI)', '').trim(),
+    winners: coWinnerList,
+    coWinnerIds,
+    isSharedVictory,
+    winnerName: cleanWinnerName,
+    winnerHeadline,
     winnerSeatIndex,
     standings,
     totalPoints,

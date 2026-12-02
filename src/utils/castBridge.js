@@ -4,7 +4,16 @@ export const CAST_NAMESPACE = 'urn:x-cast:com.splendor.guild';
 export const MAX_PARTY_PLAYERS = 4;
 
 /**
- * Normalizes a room code from URL query params, user input, or Cast messages.
+ * Sanitizes live room-code text input while typing (uppercases, strips invalid chars, caps length)
+ * without wiping partial 1..3-character inputs.
+ */
+export function sanitizeRoomCodeInput(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+}
+
+/**
+ * Normalizes a complete room code from URL query params, submitted input, or Cast messages.
  */
 export function normalizeClientRoomCode(raw) {
   if (typeof raw !== 'string') return '';
@@ -23,31 +32,65 @@ export function sanitizeHttpOrigin(raw) {
   return trimmed;
 }
 
+function isLoopbackOrigin(origin) {
+  if (!origin) return false;
+  try {
+    const u = new URL(origin);
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function parseAllowedOrigins(rawList) {
+  if (Array.isArray(rawList)) {
+    return rawList.map(sanitizeHttpOrigin).filter(Boolean);
+  }
+  if (typeof rawList === 'string' && rawList.trim()) {
+    return rawList
+      .split(',')
+      .map(sanitizeHttpOrigin)
+      .filter(Boolean);
+  }
+  return [];
+}
+
 /**
  * Resolves the authoritative HTTPS/WSS game server origin for Web, Android WebView, and Chromecast.
- * Priority: ?server= query param -> Android native bridge -> VITE_SERVER_URL -> window.location.origin
+ * Priority: ?server= query param (allowlisted or loopback dev only) -> Android native bridge -> VITE_SERVER_URL -> window.location.origin
  */
 export function resolveServerOrigin({
   search = typeof window !== 'undefined' ? window.location.search : '',
   envServerUrl = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_SERVER_URL || '' : '',
   bridgeServerUrl = typeof window !== 'undefined' ? window.SplendorAndroid?.getServerUrl?.() || '' : '',
   windowOrigin = typeof window !== 'undefined' ? window.location.origin : '',
+  allowedServerOrigins = typeof import.meta !== 'undefined'
+    ? import.meta.env?.VITE_ALLOWED_SERVER_ORIGINS || ''
+    : '',
 } = {}) {
+  const fromBridge = sanitizeHttpOrigin(bridgeServerUrl);
+  const fromEnv = sanitizeHttpOrigin(envServerUrl);
+  const fromWindow = sanitizeHttpOrigin(windowOrigin);
+  const allowSet = new Set([
+    ...parseAllowedOrigins(allowedServerOrigins),
+    ...(fromBridge ? [fromBridge] : []),
+    ...(fromEnv ? [fromEnv] : []),
+    ...(fromWindow ? [fromWindow] : []),
+  ]);
+
   try {
     const params = new URLSearchParams(search || '');
     const fromQuery = sanitizeHttpOrigin(params.get('server') || '');
-    if (fromQuery) return fromQuery;
+    // Prevent open redirection / phishing via ?server= on production domains unless explicitly allowlisted
+    if (fromQuery && (isLoopbackOrigin(fromWindow) || !fromWindow || allowSet.has(fromQuery))) {
+      return fromQuery;
+    }
   } catch {
     // Ignore malformed query strings
   }
 
-  const fromBridge = sanitizeHttpOrigin(bridgeServerUrl);
   if (fromBridge) return fromBridge;
-
-  const fromEnv = sanitizeHttpOrigin(envServerUrl);
   if (fromEnv) return fromEnv;
-
-  const fromWindow = sanitizeHttpOrigin(windowOrigin);
   if (fromWindow) return fromWindow;
 
   return '';
@@ -55,18 +98,29 @@ export function resolveServerOrigin({
 
 /**
  * Resolves the public HTTPS base URL embedded inside QR codes (so guests on mobile scan the real k8s domain).
+ * On non-loopback origins, rejects untrusted cross-origin publicBaseUrl overrides unless allowlisted.
  */
 export function resolvePublicShareOrigin({
   serverPublicBaseUrl = '',
   serverOrigin = '',
   windowOrigin = typeof window !== 'undefined' ? window.location.origin : '',
+  allowedShareOrigins = typeof import.meta !== 'undefined'
+    ? import.meta.env?.VITE_ALLOWED_SERVER_ORIGINS || ''
+    : '',
 } = {}) {
-  return (
-    sanitizeHttpOrigin(serverPublicBaseUrl) ||
-    sanitizeHttpOrigin(serverOrigin) ||
-    sanitizeHttpOrigin(windowOrigin) ||
-    ''
-  );
+  const cleanPublic = sanitizeHttpOrigin(serverPublicBaseUrl);
+  const cleanServer = sanitizeHttpOrigin(serverOrigin);
+  const cleanWindow = sanitizeHttpOrigin(windowOrigin);
+  const allowSet = new Set([
+    ...parseAllowedOrigins(allowedShareOrigins),
+    ...(cleanServer ? [cleanServer] : []),
+    ...(cleanWindow ? [cleanWindow] : []),
+  ]);
+
+  if (cleanPublic && (isLoopbackOrigin(cleanWindow) || !cleanWindow || allowSet.has(cleanPublic))) {
+    return cleanPublic;
+  }
+  return cleanServer || cleanWindow || '';
 }
 
 /**

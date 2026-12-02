@@ -26,6 +26,51 @@ import { normalizeRoomCode } from './roomManager.js';
 const requestContextStorage = new AsyncLocalStorage();
 const GEM_COLOR_ENUM = z.enum(['white', 'blue', 'green', 'red', 'black']);
 const SESSION_TTL_MS = 30 * 60 * 1000;
+export const MAX_MCP_SESSIONS = 100;
+export const DEFAULT_MCP_RATE_LIMIT_PER_MIN = 240;
+
+function getRequestAbortSignal() {
+  return requestContextStorage.getStore()?.abortSignal || null;
+}
+
+/**
+ * Masks opponent hidden reserved card IDs, reserved-source missed buys, and live rationales
+ * on timeline turns for non-omniscient viewers to prevent mid-match cheating/eavesdropping.
+ */
+export function sanitizeTimelineTurnForViewer(turn, { isOmniscient, viewerPlayerId, isMatchFinished }) {
+  if (!turn || isOmniscient) return turn;
+  const isOwnTurn = Boolean(viewerPlayerId && turn.actorId === viewerPlayerId);
+  if (isOwnTurn) return turn;
+
+  const maskSnapshot = (snap) => {
+    if (!snap || typeof snap !== 'object') return snap;
+    return {
+      ...snap,
+      reservedIds: Array.isArray(snap.reservedIds) ? snap.reservedIds.map(() => 'secret') : [],
+    };
+  };
+
+  let sanitizedAction = turn.action;
+  if (turn.action?.type === 'reserve-card' && turn.action.fromDeck) {
+    sanitizedAction = {
+      ...turn.action,
+      cardId: 'secret',
+      card: { id: 'secret', level: turn.action.card?.level, color: 'secret' },
+    };
+  }
+
+  const sanitizedMissed =
+    turn.missedAffordableHighPv?.source === 'reserved' ? null : turn.missedAffordableHighPv;
+
+  return {
+    ...turn,
+    action: sanitizedAction,
+    rationale: isMatchFinished ? turn.rationale : null,
+    missedAffordableHighPv: sanitizedMissed,
+    preActor: maskSnapshot(turn.preActor),
+    postActor: maskSnapshot(turn.postActor),
+  };
+}
 
 function extractBearerToken(req) {
   const auth = req?.headers?.authorization;
@@ -66,8 +111,8 @@ function toolError(code, message, extra = {}) {
 }
 
 /**
- * Validates Origin header against same-host, loopback, or MCP_ALLOWED_ORIGINS allowlist
- * to prevent DNS rebinding / cross-site hijacking on /mcp.
+ * Validates Origin header against same-host, loopback (non-prod or loopback host),
+ * PUBLIC_BASE_URL, or MCP_ALLOWED_ORIGINS allowlist to prevent DNS rebinding / CSWSH on /mcp.
  */
 export function isAllowedMcpOrigin(req) {
   const origin = req.headers.origin;
@@ -83,16 +128,35 @@ export function isAllowedMcpOrigin(req) {
     return { allowed: false, echoOrigin: null };
   }
 
-  const forwardedHost = (req.headers['x-forwarded-host'] || req.headers.host || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  if (forwardedHost && parsed.host.toLowerCase() === forwardedHost) {
+  // Only trust X-Forwarded-Host when Express trust proxy is enabled; otherwise strictly use Host.
+  const trustProxyEnabled = Boolean(req.app?.get?.('trust proxy'));
+  const rawHost = trustProxyEnabled
+    ? req.headers['x-forwarded-host'] || req.headers.host || ''
+    : req.headers.host || '';
+  const serverHost = String(rawHost).split(',')[0].trim().toLowerCase();
+  if (serverHost && parsed.host.toLowerCase() === serverHost) {
     return { allowed: true, echoOrigin: origin };
   }
 
-  if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+  // Allow loopback origins only when the server itself is running locally or in non-production mode
+  const serverHostname = serverHost.replace(/:\d+$/, '');
+  const isServerLoopback =
+    serverHostname === 'localhost' || serverHostname === '127.0.0.1' || serverHostname === '[::1]';
+  const isOriginLoopback =
+    parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
+  if (isOriginLoopback && (process.env.NODE_ENV !== 'production' || isServerLoopback)) {
     return { allowed: true, echoOrigin: origin };
+  }
+
+  const publicBase = (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (publicBase) {
+    try {
+      if (new URL(publicBase).origin === parsed.origin) {
+        return { allowed: true, echoOrigin: origin };
+      }
+    } catch {
+      // ignore invalid PUBLIC_BASE_URL
+    }
   }
 
   const envAllow = (process.env.MCP_ALLOWED_ORIGINS || '')
@@ -250,18 +314,30 @@ export function createSplendorMcpServer({
       }
       const token = resolveEffectiveToken(null);
       const auth = roomManager.verifyRoomToken(room, token);
+      if (!auth.valid && room.game.status !== 'finished') {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: 'application/json',
+              text: JSON.stringify(
+                { error: 'unauthorized', message: 'Valid room token is required to read live match timeline.' },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      }
       const isOmniscient = auth.valid && auth.role === 'commentator';
-      const turns = (room.matchRecorder?.turns || []).map((t) => {
-        if (isOmniscient) return t;
-        // Hide opponent blind/reserved card identity in non-omniscient live timeline
-        if (t.action?.type === 'reserve-card' && t.action.fromDeck && t.actorId !== auth.playerId) {
-          return {
-            ...t,
-            action: { ...t.action, cardId: 'secret', card: { id: 'secret', level: t.action.card?.level, color: 'secret' } },
-          };
-        }
-        return t;
-      });
+      const isMatchFinished = room.game.status === 'finished';
+      const turns = (room.matchRecorder?.turns || []).map((t) =>
+        sanitizeTimelineTurnForViewer(t, {
+          isOmniscient,
+          viewerPlayerId: auth.playerId,
+          isMatchFinished,
+        })
+      );
       return {
         contents: [
           {
@@ -464,8 +540,14 @@ export function createSplendorMcpServer({
       if (!room) return toolError('room-not-found', 'Room not found.');
       const effToken = resolveEffectiveToken(token);
       const auth = roomManager.verifyRoomToken(room, effToken);
-      if (!auth.valid || auth.role === 'commentator') {
-        return toolError('unauthorized', 'Host token or valid seat token is required to start the match.');
+      const allowSeatStart = !room.hostId && auth.role === 'player';
+      if (!auth.valid || (auth.role !== 'host' && !allowSeatStart)) {
+        return toolError(
+          'unauthorized',
+          room.hostId
+            ? 'Host token is required to start a host-managed match.'
+            : 'Host token or valid seat token is required to start the match.'
+        );
       }
       const res = roomManager.startPartyRoom(room.roomCode, room.hostId);
       if (!res.ok) {
@@ -556,7 +638,9 @@ export function createSplendorMcpServer({
       if (!auth.valid || auth.role !== 'player' || !auth.playerId) {
         return toolError('unauthorized', 'Valid seat token is required for wait_for_turn.');
       }
-      const waitRes = await roomManager.waitForPlayerTurn(room, auth.playerId, timeoutMs);
+      const waitRes = await roomManager.waitForPlayerTurn(room, auth.playerId, timeoutMs, {
+        signal: getRequestAbortSignal(),
+      });
       const state = buildRoleScopedState(room, { role: 'player', viewerPlayerId: auth.playerId });
       return jsonText({ ok: true, wakeReason: waitRes.reason, state });
     }
@@ -1013,11 +1097,14 @@ export function createMcpExpressRouter({
   executeRecordedAction,
   broadcastRoomState,
   emitCommentary,
+  maxSessions = MAX_MCP_SESSIONS,
+  rateLimitPerMin = DEFAULT_MCP_RATE_LIMIT_PER_MIN,
 }) {
   const router = express.Router();
   const sessions = new Map(); // sessionId -> { transport, server, lastUsedAt }
+  const ipRateBuckets = new Map(); // ip -> { windowStart, count }
 
-  // Periodic cleanup of stale MCP HTTP sessions
+  // Periodic cleanup of stale MCP HTTP sessions and IP rate buckets
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
     for (const [sid, entry] of sessions.entries()) {
@@ -1030,10 +1117,15 @@ export function createMcpExpressRouter({
         }
       }
     }
+    for (const [ip, bucket] of ipRateBuckets.entries()) {
+      if (now - bucket.windowStart > 60_000) {
+        ipRateBuckets.delete(ip);
+      }
+    }
   }, 5 * 60 * 1000);
   if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
-  // Origin validation & scoped CORS middleware for /mcp
+  // Origin validation, per-IP rate limiting & scoped CORS middleware for /mcp
   router.use((req, res, next) => {
     const originCheck = isAllowedMcpOrigin(req);
     if (!originCheck.allowed) {
@@ -1056,15 +1148,50 @@ export function createMcpExpressRouter({
       res.status(204).end();
       return;
     }
+
+    if (rateLimitPerMin > 0) {
+      const MAX_IP_BUCKETS = 10000;
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+      const now = Date.now();
+      if (!ipRateBuckets.has(ip) && ipRateBuckets.size >= MAX_IP_BUCKETS) {
+        for (const [k, b] of ipRateBuckets.entries()) {
+          if (now - b.windowStart >= 60_000 || ipRateBuckets.size >= MAX_IP_BUCKETS) {
+            ipRateBuckets.delete(k);
+            if (ipRateBuckets.size < MAX_IP_BUCKETS) break;
+          }
+        }
+      }
+      let bucket = ipRateBuckets.get(ip);
+      if (!bucket || now - bucket.windowStart >= 60_000) {
+        bucket = { windowStart: now, count: 0 };
+        ipRateBuckets.set(ip, bucket);
+      }
+      bucket.count += 1;
+      if (bucket.count > rateLimitPerMin) {
+        res.status(429).json({
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Too Many Requests on MCP endpoint' },
+          id: null,
+        });
+        return;
+      }
+    }
+
     next();
   });
 
   router.post('/', async (req, res) => {
     const bearerToken = extractBearerToken(req);
     const sessionId = req.headers['mcp-session-id'];
+    const abortController = new AbortController();
+    const onAborted = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    req.on('aborted', onAborted);
+    res.on('close', onAborted);
 
     try {
-      await requestContextStorage.run({ bearerToken }, async () => {
+      await requestContextStorage.run({ bearerToken, abortSignal: abortController.signal }, async () => {
         if (typeof sessionId === 'string' && sessions.has(sessionId)) {
           const entry = sessions.get(sessionId);
           entry.lastUsedAt = Date.now();
@@ -1073,6 +1200,17 @@ export function createMcpExpressRouter({
         }
 
         if (!sessionId && isInitializeRequest(req.body)) {
+          if (sessions.size >= maxSessions) {
+            res.status(503).json({
+              jsonrpc: '2.0',
+              error: {
+                code: -32000,
+                message: 'Service Unavailable: Maximum concurrent MCP sessions reached.',
+              },
+              id: null,
+            });
+            return;
+          }
           const mcpServer = createSplendorMcpServer({
             roomManager,
             replayStore,
@@ -1094,8 +1232,18 @@ export function createMcpExpressRouter({
             }
           };
 
-          await mcpServer.connect(transport);
-          await transport.handleRequest(req, res, req.body);
+          try {
+            await mcpServer.connect(transport);
+            await transport.handleRequest(req, res, req.body);
+          } catch (initErr) {
+            if (transport.sessionId) sessions.delete(transport.sessionId);
+            try {
+              await transport.close?.();
+            } catch {
+              // ignore cleanup errors
+            }
+            throw initErr;
+          }
           return;
         }
 
@@ -1117,6 +1265,9 @@ export function createMcpExpressRouter({
           id: null,
         });
       }
+    } finally {
+      req.off('aborted', onAborted);
+      res.off('close', onAborted);
     }
   });
 

@@ -230,16 +230,27 @@ test('party room creates room code, seats host + up to 3 guests (max 4), and blo
   assert.equal(g4.ok, false);
   assert.equal(g4.reason, 'room-full');
 
-  // Reconnecting an existing member is idempotent and succeeds even when full
-  const reconnect = manager.joinPartyRoom(created.roomCode, { playerId: 'g2', name: '친구2', socketId: 's2_new' });
+  // Reconnecting an existing member without valid sessionToken MUST be rejected (prevents seat hijacking)
+  const hijackAttempt = manager.joinPartyRoom(created.roomCode, { playerId: 'g2', name: '해커', socketId: 's_evil' });
+  assert.equal(hijackAttempt.ok, false);
+  assert.equal(hijackAttempt.reason, 'unauthorized-reconnect');
+
+  // Reconnecting an existing member WITH valid sessionToken is idempotent and succeeds even when full
+  const reconnect = manager.joinPartyRoom(created.roomCode, {
+    playerId: 'g2',
+    name: '친구2',
+    socketId: 's2_new',
+    sessionToken: g2.sessionToken,
+  });
   assert.equal(reconnect.ok, true);
   assert.equal(reconnect.reconnected, true);
   assert.equal(created.room.game.players.length, 4);
 
-  // Non-host cannot start; host starts cleanly
-  const nonHostStart = manager.startPartyRoom(created.roomCode, 'g1');
-  assert.equal(nonHostStart.ok, false);
-  assert.equal(nonHostStart.reason, 'not-host');
+  // Non-host or missing requesterId cannot start or add AI; host starts cleanly
+  assert.equal(manager.startPartyRoom(created.roomCode, 'g1').reason, 'not-host');
+  assert.equal(manager.startPartyRoom(created.roomCode, null).reason, 'not-host');
+  assert.equal(manager.startPartyRoom(created.roomCode, '').reason, 'not-host');
+  assert.equal(manager.addAiPlayerToPartyRoom(created.roomCode, null).reason, 'not-host');
 
   const hostStart = manager.startPartyRoom(created.roomCode, 'host_1');
   assert.equal(hostStart.ok, true);
@@ -265,5 +276,147 @@ test('party room host can fill empty seats with AI up to max 4 players and concu
   // Room B remains completely unaffected
   assert.equal(roomB.room.game.players.length, 1);
   assert.equal(roomB.room.game.players[0].id, 'hB');
+});
+
+test('createPartyRoom & createAgentRoom never overwrite existing roomCode, enforce maxRooms, and closeRoom wakes waiters', async () => {
+  const manager = new RoomManager({ maxRooms: 3 }); // includes LOCAL_ROOM_ID
+  const r1 = manager.createPartyRoom({ hostPlayerId: 'h1', hostName: 'Host 1', roomCode: 'SAFE99' });
+  assert.equal(r1.ok, true);
+
+  // Attempting to overwrite existing roomCode must be rejected
+  const dupParty = manager.createPartyRoom({ hostPlayerId: 'evil', hostName: 'Evil', roomCode: 'SAFE99' });
+  assert.equal(dupParty.ok, false);
+  assert.equal(dupParty.reason, 'room-code-taken');
+
+  const dupAgent = manager.createAgentRoom({ roomCode: 'SAFE99' });
+  assert.equal(dupAgent.ok, false);
+  assert.equal(dupAgent.reason, 'room-code-taken');
+
+  // Room cap enforced cleanly
+  const r2 = manager.createPartyRoom({ hostPlayerId: 'h2', hostName: 'Host 2' });
+  assert.equal(r2.ok, true);
+  const r3 = manager.createPartyRoom({ hostPlayerId: 'h3', hostName: 'Host 3' });
+  assert.equal(r3.ok, false);
+  assert.equal(r3.reason, 'server-room-limit');
+
+  // Pending waitForPlayerTurn wakes immediately when room is closed/pruned
+  const waitPromise = manager.waitForPlayerTurn(r1.room, 'h1', 20000);
+  manager.closeRoom(r1.room);
+  const wake = await waitPromise;
+  assert.equal(wake.reason, 'room-closed');
+});
+
+test('waitForPlayerTurn cleans up immediately on AbortSignal, createAgentRoom supports multi-human open slots & dedupes IDs, and sandbox enforces ownership', async () => {
+  const manager = new RoomManager();
+
+  // 1. Multi-human + MCP room leaves 2nd human seat open for real guest join
+  const agentRoom = manager.createAgentRoom({
+    hostPlayerId: 'host_u1',
+    hostName: 'Host',
+    seats: [
+      { seatType: 'human', name: 'Host', playerId: 'host_u1' },
+      { seatType: 'human', name: 'Guest' },
+      { seatType: 'mcp-agent', name: 'Bot', playerId: 'host_u1' }, // duplicate ID attempt must be deduped!
+    ],
+  });
+  assert.equal(agentRoom.ok, true);
+  assert.equal(agentRoom.room.maxPlayers, 3);
+  assert.equal(agentRoom.room.game.players.length, 2); // host + deduped mcp-agent; 1 open human slot remains!
+  assert.equal(new Set(agentRoom.room.game.players.map((p) => p.id)).size, 2);
+
+  // Guest can join the open human slot cleanly
+  const guestJoin = manager.joinPartyRoom(agentRoom.roomCode, {
+    playerId: 'guest_u2',
+    name: 'Friend',
+    socketId: 's_guest',
+  });
+  assert.equal(guestJoin.ok, true);
+  assert.equal(agentRoom.room.game.players.length, 3);
+
+  // 2. AbortSignal immediately releases turnWaiter slot
+  const ac = new AbortController();
+  const waitP = manager.waitForPlayerTurn(agentRoom.room, 'host_u1', 25000, { signal: ac.signal });
+  assert.equal(agentRoom.room.turnWaiters.size, 1);
+  ac.abort();
+  const aborted = await waitP;
+  assert.equal(aborted.reason, 'aborted');
+  assert.equal(agentRoom.room.turnWaiters.size, 0);
+
+  // 3. Another playerId cannot hijack or reset an active sandbox room
+  const sbId = manager.resolveSandboxRoomId('private_sb', 'alice');
+  const sb = manager.createOrResetSandboxRoom(sbId, {
+    mode: 'pve',
+    playerId: 'alice',
+    playerName: 'Alice',
+    socketId: 's_alice',
+  });
+  assert.equal(sb.reset, true);
+
+  const hijack = manager.createOrResetSandboxRoom(sbId, {
+    mode: 'pve',
+    playerId: 'mallory',
+    playerName: 'Mallory',
+    socketId: 's_mallory',
+    trigger: 'explicit-user-restart',
+    explicitConfirm: true,
+  });
+  assert.equal(hijack.room, null);
+  assert.equal(hijack.reason, 'sandbox-ownership-mismatch');
+});
+
+test('3rd-pass hardening: listPublicRooms hides private party rooms, joinAgentSeat validates seatType/status, and spec sandbox enforces socket ownership', () => {
+  const manager = new RoomManager();
+
+  // 1. Private party room is hidden from public room listing, while agent room & local table remain listed
+  const priv = manager.createPartyRoom({ hostPlayerId: 'h_priv', hostName: 'Private Host', socketId: 's_priv' });
+  assert.equal(priv.ok, true);
+  const pubAgent = manager.createAgentRoom({
+    hostPlayerId: 'h_ag',
+    hostName: 'Agent Host',
+    seats: [
+      { seatType: 'human', name: 'Agent Host', playerId: 'h_ag' },
+      { seatType: 'mcp-agent', name: 'Bot Alpha' },
+    ],
+  });
+  assert.equal(pubAgent.ok, true);
+
+  const listedCodes = manager.listPublicRooms().map((r) => r.roomCode).filter(Boolean);
+  assert.ok(!listedCodes.includes(priv.roomCode), 'Private party roomCode must NOT be exposed in listPublicRooms');
+  assert.ok(listedCodes.includes(pubAgent.roomCode), 'Agent room should remain discoverable');
+
+  // 2. joinAgentSeat rejects non-mcp-agent (human) seats and finished matches
+  const humanSeat = pubAgent.seats.find((s) => s.seatType === 'human');
+  const humanSeatTry = manager.joinAgentSeat(pubAgent.roomCode, { token: humanSeat.token, agentName: 'SpoofBot' });
+  assert.equal(humanSeatTry.ok, false);
+  assert.equal(humanSeatTry.reason, 'not-agent-seat');
+
+  const mcpSeat = pubAgent.seats.find((s) => s.seatType === 'mcp-agent');
+  pubAgent.room.game.status = 'finished';
+  const finishedTry = manager.joinAgentSeat(pubAgent.roomCode, { token: mcpSeat.token, agentName: 'LateBot' });
+  assert.equal(finishedTry.ok, false);
+  assert.equal(finishedTry.reason, 'match-finished');
+
+  // 3. resolveSandboxRoomId rejects malformed/oversized IDs
+  assert.equal(manager.resolveSandboxRoomId('bad room!@#', null), null);
+  assert.equal(manager.resolveSandboxRoomId('x'.repeat(100), null), null);
+
+  // 4. Spectator sandbox enforces ownerSocketId ownership
+  const specId = manager.resolveSandboxRoomId('spec_room_1', null);
+  assert.equal(specId, 'sandbox:spec_room_1');
+  const specCreated = manager.createOrResetSandboxRoom(specId, {
+    mode: 'spec',
+    socketId: 'sock_owner',
+  });
+  assert.equal(specCreated.reset, true);
+  assert.equal(specCreated.room.ownerSocketId, 'sock_owner');
+
+  const specHijack = manager.createOrResetSandboxRoom(specId, {
+    mode: 'spec',
+    socketId: 'sock_intruder',
+    trigger: 'explicit-user-restart',
+    explicitConfirm: true,
+  });
+  assert.equal(specHijack.room, null);
+  assert.equal(specHijack.reason, 'sandbox-ownership-mismatch');
 });
 

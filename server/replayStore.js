@@ -173,7 +173,11 @@ export function recordTurnAction(
 
   const turnNumber = recorder.turns.length + 1;
   const playerCount = Math.max(1, game.players.length);
-  const roundNumber = Math.floor((turnNumber - 1) / playerCount) + 1;
+  // Count only primary turns (exclude follow-up `return-gems` micro-steps) so roundNumber never drifts
+  const primaryTurnsBefore = recorder.turns.filter((t) => t.action?.type !== 'return-gems').length;
+  const effectivePrimaryIndex =
+    action?.type === 'return-gems' ? Math.max(0, primaryTurnsBefore - 1) : primaryTurnsBefore;
+  const roundNumber = Math.floor(effectivePrimaryIndex / playerCount) + 1;
 
   const actorAfter = capturePlayerSnapshot(actor);
   const pointsGained = actorAfter.points - (preCtx?.actorBefore?.points ?? actorAfter.points);
@@ -495,7 +499,7 @@ export function analyzeMatchReplay(replay) {
     }
     if (s.recommendations.length === 0) {
       s.recommendations.push(
-        `보석 효율과 카드 전환 템포가 안정적이었습니다(턴당 ${s.pointsPerTurn} PV). 다음 경기에서는 귀족 2명 동시 노림수나 상대 킵 견제를 시도해 보세요.`
+        `보석 효율과 카드 전환 템포가 안정적이었습니다(턴당 ${s.pointsPerTurn} PV). 다음 경기에서는 귀족 방문 타이밍 선점이나 상대 킵 견제를 시도해 보세요.`
       );
     }
 
@@ -538,6 +542,61 @@ export class ReplayStore {
 
   getIndexPath() {
     return resolveSafeReplayPath(this.baseDir, 'index.json');
+  }
+
+  getLockPath() {
+    return resolveSafeReplayPath(this.baseDir, '.index.lock');
+  }
+
+  /**
+   * Serializes read-modify-write mutations to index.json using an exclusive lockfile
+   * with stale-lock recovery and WITHOUT blocking the Node.js event loop via Atomics.wait.
+   */
+  withIndexLock(fn) {
+    this.ensureDir();
+    const lockPath = this.getLockPath();
+    if (!lockPath) return fn();
+
+    let lockFd = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        lockFd = fs.openSync(lockPath, 'wx');
+        fs.writeSync(lockFd, `${process.pid}:${Date.now()}`);
+        break;
+      } catch (err) {
+        if (err?.code !== 'EEXIST') throw err;
+        try {
+          const stat = fs.statSync(lockPath);
+          if (Date.now() - stat.mtimeMs > 5000) {
+            fs.unlinkSync(lockPath);
+            continue;
+          }
+        } catch {
+          continue;
+        }
+        // If another process holds an active fresh lock, fail fast without freezing the event loop
+        if (attempt === 4) {
+          throw new Error('Replay index lock is busy', { cause: err });
+        }
+      }
+    }
+
+    try {
+      return fn();
+    } finally {
+      if (lockFd !== null) {
+        try {
+          fs.closeSync(lockFd);
+        } catch {
+          // ignore
+        }
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 
   readIndex() {
@@ -589,28 +648,30 @@ export class ReplayStore {
       })),
     };
 
-    const index = this.readIndex().filter((item) => item.matchId !== replay.matchId);
-    index.unshift(summary);
+    this.withIndexLock(() => {
+      const index = this.readIndex().filter((item) => item.matchId !== replay.matchId);
+      index.unshift(summary);
 
-    // Enforce bounded disk retention
-    while (index.length > this.maxReplays) {
-      const dropped = index.pop();
-      if (dropped && isValidMatchId(dropped.matchId)) {
-        const droppedPath = resolveSafeReplayPath(this.baseDir, `${dropped.matchId}.json`);
-        if (droppedPath && fs.existsSync(droppedPath)) {
-          try {
-            fs.unlinkSync(droppedPath);
-          } catch {
-            // ignore cleanup errors
+      // Enforce bounded disk retention
+      while (index.length > this.maxReplays) {
+        const dropped = index.pop();
+        if (dropped && isValidMatchId(dropped.matchId)) {
+          const droppedPath = resolveSafeReplayPath(this.baseDir, `${dropped.matchId}.json`);
+          if (droppedPath && fs.existsSync(droppedPath)) {
+            try {
+              fs.unlinkSync(droppedPath);
+            } catch {
+              // ignore cleanup errors
+            }
           }
         }
       }
-    }
 
-    const indexPath = this.getIndexPath();
-    if (indexPath) {
-      this.writeFileAtomic(indexPath, index);
-    }
+      const indexPath = this.getIndexPath();
+      if (indexPath) {
+        this.writeFileAtomic(indexPath, index);
+      }
+    });
 
     return summary;
   }
@@ -640,14 +701,16 @@ export class ReplayStore {
     if (!isValidMatchId(matchId)) return false;
     const targetPath = resolveSafeReplayPath(this.baseDir, `${matchId}.json`);
     if (!targetPath) return false;
-    if (fs.existsSync(targetPath)) {
-      fs.unlinkSync(targetPath);
-    }
-    const index = this.readIndex().filter((item) => item.matchId !== matchId);
-    const indexPath = this.getIndexPath();
-    if (indexPath) {
-      this.writeFileAtomic(indexPath, index);
-    }
-    return true;
+    return this.withIndexLock(() => {
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+      }
+      const index = this.readIndex().filter((item) => item.matchId !== matchId);
+      const indexPath = this.getIndexPath();
+      if (indexPath) {
+        this.writeFileAtomic(indexPath, index);
+      }
+      return true;
+    });
   }
 }

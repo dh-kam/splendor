@@ -178,4 +178,73 @@ test('30s timeout enables AUTO mode (10s turn clock), and manual cancel restores
   assert.ok(g.turnDeadlineAt >= deadlineBeforeCancel);
 });
 
+test('MCP agent timeout does not enable human AUTO mode and logs actual agent turn duration', () => {
+  const g = new SplendorGame();
+  g.agentTurnDurationMs = 60000;
+  g.addPlayer('agent1', 'Medici Bot', { seatType: 'mcp-agent' });
+  g.addPlayer('human1', 'Player', { seatType: 'human' });
+  g.start();
+
+  assert.equal(g.turnDurationMs, 60000);
+  const res = executeAutoMove(g, 'agent1', { isTimeout: true });
+  assert.equal(res.success, true);
+  assert.equal(res.autoModeEnabled, false);
+  assert.equal(g.players[0].autoMode, false);
+  assert.ok(g.logs.some((l) => l.text.includes('60초')));
+});
+
+test('executeAutoMove fires onPrimaryAction before auto-return so replay snapshots capture distinct pre/post states', () => {
+  const g = new SplendorGame();
+  g.addPlayer('p1', '상인 A');
+  g.addPlayer('p2', '상인 B');
+  g.start();
+
+  const p1 = g.players[0];
+  p1.gems = { white: 3, blue: 3, green: 3, red: 0, black: 0, gold: 0 };
+  for (let tier = 1; tier <= 3; tier += 1) {
+    g.board[tier] = g.board[tier].map((c) => ({
+      ...c,
+      cost: { white: 7, blue: 7, green: 7, red: 7, black: 7 },
+    }));
+  }
+
+  const stages = [];
+  const res = executeAutoMove(g, 'p1', {
+    isTimeout: true,
+    onPrimaryAction: ({ action }) => {
+      const totalGems = Object.values(p1.gems).reduce((a, b) => a + b, 0);
+      stages.push({
+        stage: 'primary',
+        moveType: action?.type,
+        totalGems,
+        requiresGemReturn: Boolean(p1.requiresGemReturn),
+        currentPlayerId: g.getCurrentPlayer().id,
+      });
+    },
+    onAutoReturn: ({ action }) => {
+      const totalGems = Object.values(p1.gems).reduce((a, b) => a + b, 0);
+      stages.push({
+        stage: 'return',
+        moveType: action?.type,
+        totalGems,
+        requiresGemReturn: Boolean(p1.requiresGemReturn),
+        currentPlayerId: g.getCurrentPlayer().id,
+      });
+    },
+  });
+
+  assert.equal(res.success, true);
+  assert.equal(stages.length, 2);
+  assert.equal(stages[0].stage, 'primary');
+  assert.ok(stages[0].totalGems > 10, 'Primary callback must run BEFORE excess gems are returned');
+  assert.equal(stages[0].requiresGemReturn, true);
+  assert.equal(stages[0].currentPlayerId, 'p1');
+
+  assert.equal(stages[1].stage, 'return');
+  assert.equal(stages[1].moveType, 'return-gems');
+  assert.equal(stages[1].totalGems, 10);
+  assert.equal(stages[1].requiresGemReturn, false);
+  assert.equal(stages[1].currentPlayerId, 'p2');
+});
+
 

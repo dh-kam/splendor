@@ -67,69 +67,74 @@ export const LEVEL_1_CARDS = [
 ];
 
 export const LEVEL_2_CARDS = [
-  // White cards
+  // White cards (6)
   { id: 'w2_1', level: 2, color: 'white', points: 1, cost: { red: 5 } },
   { id: 'w2_2', level: 2, color: 'white', points: 1, cost: { white: 2, blue: 2, red: 3 } },
   { id: 'w2_3', level: 2, color: 'white', points: 2, cost: { red: 1, black: 4, green: 2 } },
   { id: 'w2_4', level: 2, color: 'white', points: 2, cost: { red: 5, black: 3 } },
   { id: 'w2_5', level: 2, color: 'white', points: 3, cost: { white: 6 } },
+  { id: 'w2_6', level: 2, color: 'white', points: 1, cost: { green: 3, red: 2, black: 2 } },
 
-  // Blue cards
+  // Blue cards (6)
   { id: 'u2_1', level: 2, color: 'blue', points: 1, cost: { blue: 5 } },
   { id: 'u2_2', level: 2, color: 'blue', points: 1, cost: { blue: 2, green: 3, black: 2 } },
   { id: 'u2_3', level: 2, color: 'blue', points: 2, cost: { white: 5, blue: 3 } },
   { id: 'u2_4', level: 2, color: 'blue', points: 2, cost: { white: 2, red: 1, black: 4 } },
   { id: 'u2_5', level: 2, color: 'blue', points: 3, cost: { blue: 6 } },
+  { id: 'u2_6', level: 2, color: 'blue', points: 1, cost: { blue: 2, green: 2, red: 3 } },
 
-  // Green cards
+  // Green cards (6)
   { id: 'g2_1', level: 2, color: 'green', points: 1, cost: { green: 5 } },
   { id: 'g2_2', level: 2, color: 'green', points: 1, cost: { white: 3, blue: 2, green: 2 } },
   { id: 'g2_3', level: 2, color: 'green', points: 2, cost: { blue: 5, green: 3 } },
   { id: 'g2_4', level: 2, color: 'green', points: 2, cost: { white: 4, blue: 2, red: 1 } },
   { id: 'g2_5', level: 2, color: 'green', points: 3, cost: { green: 6 } },
+  { id: 'g2_6', level: 2, color: 'green', points: 1, cost: { white: 2, blue: 3, black: 2 } },
 
-  // Red cards
+  // Red cards (6)
   { id: 'r2_1', level: 2, color: 'red', points: 1, cost: { white: 5 } },
   { id: 'r2_2', level: 2, color: 'red', points: 1, cost: { blue: 3, green: 2, black: 2 } },
   { id: 'r2_3', level: 2, color: 'red', points: 2, cost: { green: 5, red: 3 } },
   { id: 'r2_4', level: 2, color: 'red', points: 2, cost: { blue: 4, green: 2, red: 1 } },
   { id: 'r2_5', level: 2, color: 'red', points: 3, cost: { red: 6 } },
+  { id: 'r2_6', level: 2, color: 'red', points: 1, cost: { white: 2, red: 2, black: 3 } },
 
-  // Black cards
+  // Black cards (6)
   { id: 'k2_1', level: 2, color: 'black', points: 1, cost: { black: 5 } },
   { id: 'k2_2', level: 2, color: 'black', points: 1, cost: { white: 2, red: 2, black: 3 } },
   { id: 'k2_3', level: 2, color: 'black', points: 2, cost: { green: 4, red: 2, black: 1 } },
-  { id: 'k2_4', level: 2, color: 'black', points: 2, cost: { red: 5, black: 3 } },
-  { id: 'k2_5', level: 2, color: 'black', points: 3, cost: { black: 6 } }
+  { id: 'k2_4', level: 2, color: 'black', points: 2, cost: { white: 5, red: 3 } },
+  { id: 'k2_5', level: 2, color: 'black', points: 3, cost: { black: 6 } },
+  { id: 'k2_6', level: 2, color: 'black', points: 1, cost: { white: 3, blue: 2, green: 2 } }
 ];
 
 export const LEVEL_3_CARDS = [
-  // White cards
-  { id: 'w3_1', level: 3, color: 'white', points: 3, cost: { black: 7 } },
+  // White cards (4)
+  { id: 'w3_1', level: 3, color: 'white', points: 3, cost: { blue: 3, green: 3, red: 5, black: 3 } },
   { id: 'w3_2', level: 3, color: 'white', points: 4, cost: { white: 3, red: 3, black: 6 } },
   { id: 'w3_3', level: 3, color: 'white', points: 4, cost: { blue: 7 } },
   { id: 'w3_4', level: 3, color: 'white', points: 5, cost: { white: 3, blue: 7 } },
 
-  // Blue cards
-  { id: 'u3_1', level: 3, color: 'blue', points: 3, cost: { white: 7 } },
+  // Blue cards (4)
+  { id: 'u3_1', level: 3, color: 'blue', points: 3, cost: { white: 3, green: 3, red: 3, black: 5 } },
   { id: 'u3_2', level: 3, color: 'blue', points: 4, cost: { white: 6, blue: 3, green: 3 } },
   { id: 'u3_3', level: 3, color: 'blue', points: 4, cost: { green: 7 } },
   { id: 'u3_4', level: 3, color: 'blue', points: 5, cost: { blue: 3, green: 7 } },
 
-  // Green cards
-  { id: 'g3_1', level: 3, color: 'green', points: 3, cost: { blue: 7 } },
+  // Green cards (4)
+  { id: 'g3_1', level: 3, color: 'green', points: 3, cost: { white: 5, blue: 3, red: 3, black: 3 } },
   { id: 'g3_2', level: 3, color: 'green', points: 4, cost: { blue: 6, green: 3, red: 3 } },
   { id: 'g3_3', level: 3, color: 'green', points: 4, cost: { red: 7 } },
   { id: 'g3_4', level: 3, color: 'green', points: 5, cost: { green: 3, red: 7 } },
 
-  // Red cards
-  { id: 'r3_1', level: 3, color: 'red', points: 3, cost: { green: 7 } },
+  // Red cards (4)
+  { id: 'r3_1', level: 3, color: 'red', points: 3, cost: { white: 3, blue: 5, green: 3, black: 3 } },
   { id: 'r3_2', level: 3, color: 'red', points: 4, cost: { green: 6, red: 3, black: 3 } },
   { id: 'r3_3', level: 3, color: 'red', points: 4, cost: { black: 7 } },
   { id: 'r3_4', level: 3, color: 'red', points: 5, cost: { red: 3, black: 7 } },
 
-  // Black cards
-  { id: 'k3_1', level: 3, color: 'black', points: 3, cost: { red: 7 } },
+  // Black cards (4)
+  { id: 'k3_1', level: 3, color: 'black', points: 3, cost: { white: 3, blue: 3, green: 5, red: 3 } },
   { id: 'k3_2', level: 3, color: 'black', points: 4, cost: { white: 3, red: 6, black: 3 } },
   { id: 'k3_3', level: 3, color: 'black', points: 4, cost: { white: 7 } },
   { id: 'k3_4', level: 3, color: 'black', points: 5, cost: { white: 7, black: 3 } }

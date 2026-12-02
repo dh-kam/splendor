@@ -5,7 +5,7 @@ import {
   createGoldLeafField,
   createFireworkSchedule,
   buildVictoryDemoState,
-} from './victoryTally';
+} from './victoryTally.js';
 
 test('buildVictoryTallyPlan computes noble vs card points, Splendor tie-breaks, and decelerating count-up timings', () => {
   const players = [
@@ -80,4 +80,18 @@ test('buildVictoryDemoState creates a valid finished game state with winner and 
   assert.equal(demo.winner.name, '도지 상인');
   assert.equal(demo.winner.points, 16);
   assert.equal(demo.players.length, 3);
+});
+
+test('buildVictoryTallyPlan supports shared co-winners when points and cardCount are tied', () => {
+  const players = [
+    { id: 'p1', name: '메디치', points: 16, cardCount: 8, nobles: [], isAi: false },
+    { id: 'p2', name: '보르자 (AI)', points: 16, cardCount: 8, nobles: [], isAi: true },
+    { id: 'p3', name: '코시모 (AI)', points: 12, cardCount: 9, nobles: [], isAi: true },
+  ];
+  const plan = buildVictoryTallyPlan(players[0], players, [players[0], players[1]]);
+  assert.equal(plan.isSharedVictory, true);
+  assert.equal(plan.coWinnerIds.has('p1'), true);
+  assert.equal(plan.coWinnerIds.has('p2'), true);
+  assert.equal(plan.coWinnerIds.has('p3'), false);
+  assert.equal(plan.winnerHeadline, '메디치 · 보르자 공동 우승!');
 });

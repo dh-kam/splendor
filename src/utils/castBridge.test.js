@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAST_NAMESPACE,
+  sanitizeRoomCodeInput,
   normalizeClientRoomCode,
   resolveServerOrigin,
   resolvePublicShareOrigin,
@@ -9,6 +10,14 @@ import {
   buildCastReceiverUrl,
   parseCastMessage,
 } from './castBridge.js';
+
+test('sanitizeRoomCodeInput preserves partial 1..3-char typing while stripping invalid characters', () => {
+  assert.equal(sanitizeRoomCodeInput('k'), 'K');
+  assert.equal(sanitizeRoomCodeInput('a8-'), 'A8');
+  assert.equal(sanitizeRoomCodeInput('ab7k9m'), 'AB7K9M');
+  assert.equal(sanitizeRoomCodeInput('abcdefghijklmno'), 'ABCDEFGHIJ');
+  assert.equal(sanitizeRoomCodeInput(null), '');
+});
 
 test('normalizeClientRoomCode cleans uppercase room codes and rejects invalid inputs', () => {
   assert.equal(normalizeClientRoomCode(' ab-7k9m '), 'AB7K9M');
@@ -85,4 +94,37 @@ test('parseCastMessage validates ATTACH_ROOM messages on the Chromecast custom n
   assert.equal(parseCastMessage('{"type":"ATTACH_ROOM","roomCode":"x"}'), null);
   assert.equal(parseCastMessage('not-json'), null);
   assert.equal(parseCastMessage({ type: 'UNKNOWN' }), null);
+});
+
+test('resolveServerOrigin & resolvePublicShareOrigin block untrusted cross-origin overrides in production', () => {
+  // On non-loopback production origin, arbitrary ?server= MUST be ignored
+  assert.equal(
+    resolveServerOrigin({
+      search: '?server=https://attacker.evil.example',
+      bridgeServerUrl: '',
+      envServerUrl: '',
+      windowOrigin: 'https://splendor.prod.example',
+    }),
+    'https://splendor.prod.example'
+  );
+
+  // Explicitly allowlisted ?server= IS permitted
+  assert.equal(
+    resolveServerOrigin({
+      search: '?server=https://api.splendor.prod.example/',
+      windowOrigin: 'https://splendor.prod.example',
+      allowedServerOrigins: 'https://api.splendor.prod.example',
+    }),
+    'https://api.splendor.prod.example'
+  );
+
+  // Untrusted serverPublicBaseUrl cannot hijack QR invite links on production domain
+  assert.equal(
+    resolvePublicShareOrigin({
+      serverPublicBaseUrl: 'https://phishing.evil.example',
+      serverOrigin: 'https://splendor.prod.example',
+      windowOrigin: 'https://splendor.prod.example',
+    }),
+    'https://splendor.prod.example'
+  );
 });

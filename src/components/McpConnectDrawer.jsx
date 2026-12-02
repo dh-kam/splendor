@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   X,
   Copy,
@@ -37,6 +37,16 @@ export function McpConnectDrawer({
 }) {
   const [copiedKey, setCopiedKey] = useState(null);
   const [showSnippet, setShowSnippet] = useState(false);
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   if (!mcpInfo) return null;
 
@@ -44,14 +54,20 @@ export function McpConnectDrawer({
     shareOrigin || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000');
   const mcpEndpointUrl = `${baseOrigin.replace(/\/+$/, '')}/mcp`;
 
+  const scheduleResetCopied = (key) => {
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedKey((curr) => (curr === key ? null : curr));
+      copyTimerRef.current = null;
+    }, 1800);
+  };
+
   const copyText = async (key, value) => {
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
-      window.setTimeout(() => {
-        setCopiedKey((curr) => (curr === key ? null : curr));
-      }, 1800);
+      scheduleResetCopied(key);
     } catch {
       // Clipboard fallback for non-secure contexts
       const textarea = document.createElement('textarea');
@@ -63,9 +79,7 @@ export function McpConnectDrawer({
       try {
         document.execCommand('copy');
         setCopiedKey(key);
-        window.setTimeout(() => {
-          setCopiedKey((curr) => (curr === key ? null : curr));
-        }, 1800);
+        scheduleResetCopied(key);
       } finally {
         document.body.removeChild(textarea);
       }
@@ -86,11 +100,7 @@ export function McpConnectDrawer({
     };
   });
 
-  const firstAgentToken =
-    mergedSeats.find((s) => s.seatType === 'mcp-agent' && s.token)?.token ||
-    mcpInfo.commentatorToken ||
-    '<YOUR_TOKEN>';
-
+  // Keep live tokens masked in the visible JSON snippet to prevent accidental leaks during screen-sharing
   const sampleConfigJson = JSON.stringify(
     {
       mcpServers: {
@@ -98,7 +108,7 @@ export function McpConnectDrawer({
           type: 'http',
           url: mcpEndpointUrl,
           headers: {
-            Authorization: `Bearer ${firstAgentToken}`,
+            Authorization: 'Bearer <PASTE_SEAT_OR_COMMENTATOR_TOKEN>',
           },
         },
       },

@@ -23,6 +23,10 @@ RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server ./server
 
+# Ensure persistent replay storage directory exists and run as non-root user
+RUN mkdir -p /app/data/replays && chown -R node:node /app
+USER node
+
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

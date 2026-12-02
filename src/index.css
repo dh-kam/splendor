@@ -1061,7 +1061,8 @@ button {
 ========================================================= */
 .steam-tabletop {
   --dock-h: 120px;
-  --card-h: clamp(138px, calc((100vh - var(--dock-h) - 66px) / 3), 220px);
+  --top-bar-h: 40px;
+  --card-h: clamp(132px, calc((100vh - var(--dock-h) - var(--top-bar-h) - 62px) / 3), 216px);
   --card-w: calc(var(--card-h) * 0.7246);
 
   width: 100vw;
@@ -1072,6 +1073,10 @@ button {
   position: relative;
 }
 
+.steam-tabletop.is-cast-receiver {
+  --top-bar-h: 0px;
+}
+
 .steam-playmat {
   flex: 1;
   min-height: 0;
@@ -1079,7 +1084,7 @@ button {
   display: grid;
   grid-template-columns: 228px minmax(0, 1fr) 128px 122px;
   gap: 14px;
-  padding: 12px 16px 10px;
+  padding: 6px 16px 10px;
   align-items: center;
   position: relative;
   z-index: 5;
@@ -3766,10 +3771,11 @@ button {
 @media (max-width: 1279px) and (min-width: 901px) and (min-height: 541px) {
   .steam-tabletop {
     --dock-h: 108px;
+    --top-bar-h: 36px;
     --card-h: clamp(
-      114px,
-      min(calc((100dvh - var(--dock-h) - 44px) / 3), calc((100vw - 458px) / 3.623)),
-      196px
+      106px,
+      min(calc((100dvh - var(--dock-h) - var(--top-bar-h) - 44px) / 3), calc((100vw - 458px) / 3.623)),
+      192px
     );
     --card-w: calc(var(--card-h) * 0.7246);
     height: 100dvh;
@@ -3994,10 +4000,11 @@ button {
   /* Portrait Tabletop Transformation: Vertical Banded Layout (Zero Overlap) */
   .steam-tabletop {
     --dock-h: 152px;
+    --top-bar-h: 36px;
     --card-h: clamp(
-      118px,
-      min(calc((100vw - 68px) / 3.623), calc((100dvh - 510px) / 3)),
-      232px
+      108px,
+      min(calc((100vw - 68px) / 3.623), calc((100dvh - var(--top-bar-h) - 510px) / 3)),
+      224px
     );
     --card-w: calc(var(--card-h) * 0.7246);
     width: 100%;
@@ -4398,10 +4405,11 @@ button {
   /* Smartphone Portrait Tabletop: Exact Fit Inside 402x874 & 412x915 */
   .steam-tabletop {
     --dock-h: 122px;
+    --top-bar-h: 32px;
     --card-h: clamp(
-      84px,
-      min(calc((100vw - 28px) / 3.623), calc((100dvh - 422px) / 3)),
-      116px
+      78px,
+      min(calc((100vw - 28px) / 3.623), calc((100dvh - var(--top-bar-h) - 422px) / 3)),
+      112px
     );
     --card-w: calc(var(--card-h) * 0.7246);
   }
@@ -4810,13 +4818,25 @@ button {
 @media (max-height: 540px) and (orientation: landscape) {
   .steam-tabletop {
     --dock-h: 64px;
+    --top-bar-h: 30px;
     --card-h: clamp(
-      76px,
-      min(calc((100dvh - var(--dock-h) - 22px) / 3), calc((100vw - 324px) / 3.623)),
-      110px
+      68px,
+      min(calc((100dvh - var(--dock-h) - var(--top-bar-h) - 22px) / 3), calc((100vw - 324px) / 3.623)),
+      106px
     );
     --card-w: calc(var(--card-h) * 0.7246);
     height: 100dvh;
+  }
+
+  .tabletop-top-bar {
+    padding: 2px max(10px, env(safe-area-inset-right)) 2px max(10px, env(safe-area-inset-left));
+    min-height: 30px;
+  }
+
+  .tabletop-audio-pill {
+    padding: 3px 8px;
+    font-size: 0.68rem;
+    gap: 4px;
   }
 
   .steam-playmat {
@@ -6370,7 +6390,7 @@ button {
   border-radius: inherit;
   background: linear-gradient(90deg, #c59132 0%, #f5d47a 60%, #fff7d6 100%);
   box-shadow: 0 0 10px rgba(245, 212, 122, 0.65);
-  transition: width 0.16s linear;
+  transition: width 0.95s linear;
 }
 
 .turn-timer-track.is-urgent {
@@ -9148,6 +9168,107 @@ button.auto-mode-badge.is-dock-crest:hover:not(:disabled) {
 
   .replay-deck-tile {
     height: 86px;
+  }
+}
+
+/* =========================================================
+   IN-GAME TOP AUDIO BAR (BGM / SFX / SOUND THEME)
+========================================================= */
+.tabletop-top-bar {
+  position: relative;
+  z-index: 35;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(6px, env(safe-area-inset-top)) 16px 4px;
+  min-height: var(--top-bar-h, 40px);
+  pointer-events: none;
+}
+
+.tabletop-top-bar-left,
+.tabletop-top-audio-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.tabletop-audio-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(226, 189, 109, 0.45);
+  background: rgba(25, 13, 28, 0.84);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.44);
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease, opacity 0.16s ease;
+}
+
+.tabletop-audio-pill:hover,
+.tabletop-audio-pill.is-active {
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
+  background: rgba(54, 31, 52, 0.92);
+}
+
+.tabletop-audio-pill.is-off {
+  border-color: rgba(226, 189, 109, 0.24);
+  color: var(--ink-muted);
+  opacity: 0.82;
+}
+
+.tabletop-audio-pill.is-off:hover {
+  opacity: 1;
+  color: var(--ink-primary);
+  border-color: rgba(226, 189, 109, 0.55);
+}
+
+.tv-room-code-badge.is-inline {
+  position: static;
+  top: auto;
+  right: auto;
+  pointer-events: auto;
+}
+
+.mobile-top-audio-strip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+@media (max-width: 680px) {
+  .tabletop-top-bar {
+    padding: max(4px, env(safe-area-inset-top)) 8px 2px;
+    min-height: 32px;
+  }
+
+  .tabletop-audio-pill {
+    padding: 4px 8px;
+    font-size: 0.7rem;
+    gap: 4px;
+  }
+
+  .sound-theme-popover.is-corner {
+    top: 44px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-width: 360px;
+    margin-left: auto;
   }
 }
 

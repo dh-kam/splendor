@@ -76,3 +76,31 @@ test('computeClientReplayAnalysis derives player efficiency metrics and turning 
   assert.equal(analysis.playerStats[0].reserveConversionRate, 100);
   assert.ok(analysis.turningPoints.some((tp) => tp.turnNumber === 6 && tp.flags.includes('noble-visit')));
 });
+
+test('reconstructReplayFrame matches live server commentary schema (turnSequence + timestamp)', () => {
+  const sample = buildSampleDemoReplay();
+  // Replace commentary with exact server RoomManager.addCommentary schema (turnSequence + timestamp, no turnNumber/createdAt)
+  sample.commentary = [
+    {
+      id: 'cmt_live_1',
+      timestamp: '2026-11-29T12:00:15.500Z',
+      author: 'AI 중계진',
+      tone: 'hype',
+      text: '실시간 서버 스키마 중계 테스트',
+      turnSequence: 3,
+    },
+    {
+      id: 'cmt_live_ts',
+      timestamp: '2026-11-29T12:00:22.500Z',
+      author: 'AI 중계진',
+      tone: 'analysis',
+      text: '타임스탬프 매칭 테스트',
+    },
+  ];
+
+  const step3 = reconstructReplayFrame(sample, 3);
+  assert.equal(step3.relevantCommentary?.id, 'cmt_live_1');
+
+  const step4 = reconstructReplayFrame(sample, 4);
+  assert.equal(step4.relevantCommentary?.id, 'cmt_live_ts');
+});

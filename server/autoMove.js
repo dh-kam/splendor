@@ -95,11 +95,10 @@ export function chooseAutoMove(game, playerId) {
 
   // Case C: Collect gems toward closest reachable board card
   const targets = [];
-  for (let tier = 1; tier <= 3; tier -= 0) {
+  for (let tier = 1; tier <= 3; tier += 1) {
     for (const card of game.board?.[tier] || []) {
       targets.push({ card, missing: getMissingGemsCount(current, card) });
     }
-    tier += 1;
   }
   targets.sort((a, b) => a.missing.total - b.missing.total);
   const bestTarget = targets[0];
@@ -164,25 +163,31 @@ export function chooseAutoMove(game, playerId) {
  * On 30s timeout, if the automated action pushes gems >10, it also auto-returns excess gems
  * so the turn advances smoothly without stalling another 30 seconds.
  */
-export function executeAutoMove(game, playerId, { isTimeout = false } = {}) {
+export function executeAutoMove(
+  game,
+  playerId,
+  { isTimeout = false, onPrimaryAction = null, onAutoReturn = null } = {}
+) {
   const move = chooseAutoMove(game, playerId);
   if (!move) return { success: false, reason: 'Not active turn' };
 
   const player = game.getCurrentPlayer();
-  const wasAlreadyAuto = Boolean(player && !player.isAi && player.autoMode);
+  const isHumanSeat = Boolean(player && !player.isAi && player.seatType !== 'mcp-agent');
+  const wasAlreadyAuto = Boolean(isHumanSeat && player.autoMode);
   let autoModeEnabled = false;
 
   if (isTimeout && player) {
-    if (!player.isAi) {
+    const durationSec = Math.round((game.turnDurationMs || 30000) / 1000);
+    if (isHumanSeat) {
       player.autoMode = true;
       autoModeEnabled = true;
       game.log(
         wasAlreadyAuto
-          ? `AUTO 모드(10초): ${player.name} 자동 선택 진행`
-          : `시간 초과(30초): ${player.name} AUTO 모드 전환 및 자동 선택 진행`
+          ? `AUTO 모드(${durationSec}초): ${player.name} 자동 선택 진행`
+          : `시간 초과(${durationSec}초): ${player.name} AUTO 모드 전환 및 자동 선택 진행`
       );
     } else {
-      game.log(`시간 초과(30초): ${player.name} 자동 선택 진행`);
+      game.log(`시간 초과(${durationSec}초): ${player.name} 자동 선택 진행`);
     }
   }
 
@@ -212,9 +217,24 @@ export function executeAutoMove(game, playerId, { isTimeout = false } = {}) {
       res = { success: true };
   }
 
-  // If move failed unexpectedly, fall back to advancing turn safely so match never deadlocks
+  // If move failed unexpectedly, resolve any pending excess-gem return before advancing turn so match never loops
   if (!res.success && game.status === 'playing' && game.getCurrentPlayer()?.id === playerId) {
-    game.endTurn();
+    const cur = game.getCurrentPlayer();
+    if (cur?.requiresGemReturn) {
+      const fallbackRet = game.returnGems(playerId, buildExcessGemReturn(cur));
+      if (fallbackRet.success) {
+        res = fallbackRet;
+      }
+    }
+    if (game.status === 'playing' && game.getCurrentPlayer()?.id === playerId && !game.getCurrentPlayer()?.requiresGemReturn) {
+      game.endTurn();
+    }
+  }
+
+  const primaryAction = res?.action || { type: move.type };
+  const primaryNobles = res?.visitedNobles || [];
+  if (typeof onPrimaryAction === 'function') {
+    onPrimaryAction({ action: primaryAction, visitedNobles: primaryNobles });
   }
 
   // On timeout, immediately resolve excess gem return so the timed-out player doesn't stall again
@@ -227,13 +247,16 @@ export function executeAutoMove(game, playerId, { isTimeout = false } = {}) {
   ) {
     const excessCounts = buildExcessGemReturn(game.getCurrentPlayer());
     autoReturnRes = game.returnGems(playerId, excessCounts);
+    if (autoReturnRes?.success && typeof onAutoReturn === 'function') {
+      onAutoReturn({ action: autoReturnRes.action });
+    }
   }
 
   return {
     success: true,
     move,
-    action: res?.action || { type: move.type },
-    visitedNobles: res?.visitedNobles || [],
+    action: primaryAction,
+    visitedNobles: primaryNobles,
     autoReturnAction: autoReturnRes?.action || null,
     autoModeEnabled,
     wasAlreadyAuto,
