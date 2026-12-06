@@ -132,3 +132,36 @@ test('buildBroadcastHighlights detects ready hidden reserve, 1-away noble, and 1
   assert.ok(highlights.some((h) => h.type === 'hidden-reserve-ready' && h.cardId === 'res-4pv'));
   assert.ok(highlights.some((h) => h.type === 'noble-one-away' && h.nobleId === noble.id));
 });
+
+test('buildRoleScopedState and buildBroadcastHighlights expose shared victory winners array', () => {
+  const game = createPlayingGame();
+  const [p1, p2] = game.players;
+  p1.points = 15;
+  p1.cards = [{ id: 'c1', level: 1, color: 'white', points: 0 }];
+  p2.points = 15;
+  p2.cards = [{ id: 'c2', level: 1, color: 'blue', points: 0 }];
+  game.currentPlayerIndex = 1;
+  game.endTurn();
+
+  const room = {
+    id: 'room-tie',
+    roomCode: 'TIES',
+    kind: 'party',
+    game,
+    commentary: [],
+    matchRecorder: { turns: [] },
+    lastSavedMatchId: null,
+  };
+
+  const state = buildRoleScopedState(room, { role: 'public' });
+  assert.equal(state.winners.length, 2);
+  assert.deepEqual(
+    state.winners.map((w) => w.id),
+    ['p1', 'p2']
+  );
+
+  const highlights = buildBroadcastHighlights(game);
+  const finishHighlight = highlights.find((h) => h.type === 'match-finished');
+  assert.ok(finishHighlight);
+  assert.ok(finishHighlight.summary.includes('공동 우승'));
+});

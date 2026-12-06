@@ -1474,6 +1474,7 @@ export function createSplendorServer({
   function close() {
     serverClosing = true;
     clearInterval(pruneInterval);
+    mcpRouter.close?.();
     const clearAll = () => {
       for (const room of [...roomManager.rooms.values()]) {
         roomManager.clearTurnTimers(room);

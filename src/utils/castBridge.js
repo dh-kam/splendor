@@ -219,6 +219,10 @@ export function getAndroidBridge() {
     notifyRoomChanged: (roomCode, tvUrl) => {
       const code = normalizeClientRoomCode(roomCode);
       try {
+        if (available && typeof native.notifyRoomChanged === 'function') {
+          native.notifyRoomChanged(code, tvUrl || '');
+          return true;
+        }
         if (available && typeof native.onRoomChanged === 'function') {
           native.onRoomChanged(code, tvUrl || '');
           return true;

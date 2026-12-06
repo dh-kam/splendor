@@ -9,6 +9,7 @@ import {
   buildPartyJoinUrl,
   buildCastReceiverUrl,
   parseCastMessage,
+  getAndroidBridge,
 } from './castBridge.js';
 
 test('sanitizeRoomCodeInput preserves partial 1..3-char typing while stripping invalid characters', () => {
@@ -127,4 +128,32 @@ test('resolveServerOrigin & resolvePublicShareOrigin block untrusted cross-origi
     }),
     'https://splendor.prod.example'
   );
+});
+
+test('getAndroidBridge().notifyRoomChanged invokes documented notifyRoomChanged and falls back to legacy onRoomChanged', () => {
+  const prevWindow = globalThis.window;
+  try {
+    const calls = [];
+    globalThis.window = {
+      SplendorAndroid: {
+        notifyRoomChanged: (code, url) => calls.push(['notifyRoomChanged', code, url]),
+        onRoomChanged: (code, url) => calls.push(['onRoomChanged', code, url]),
+      },
+    };
+    assert.equal(getAndroidBridge().notifyRoomChanged('k8m4qx', 'https://ex.com/?view=tv&room=K8M4QX&cast=1'), true);
+    assert.deepEqual(calls, [['notifyRoomChanged', 'K8M4QX', 'https://ex.com/?view=tv&room=K8M4QX&cast=1']]);
+
+    // Legacy Android build with only onRoomChanged
+    const legacyCalls = [];
+    globalThis.window = {
+      SplendorAndroid: {
+        onRoomChanged: (code, url) => legacyCalls.push(['onRoomChanged', code, url]),
+      },
+    };
+    assert.equal(getAndroidBridge().notifyRoomChanged('k8m4qx', 'https://ex.com/?view=tv&room=K8M4QX&cast=1'), true);
+    assert.deepEqual(legacyCalls, [['onRoomChanged', 'K8M4QX', 'https://ex.com/?view=tv&room=K8M4QX&cast=1']]);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });

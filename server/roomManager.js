@@ -717,6 +717,65 @@ export class RoomManager {
   }
 
   /**
+   * Waits until the room's turnSequence advances beyond `sinceTurnSequence`,
+   * the match finishes, the room closes, or `timeoutMs` elapses.
+   * Allows Commentator Agents to long-poll `get_broadcast_feed` without busy-polling.
+   */
+  waitForTurnAdvance(room, sinceTurnSequence, timeoutMs = 20000, { signal = null } = {}) {
+    const cleanTimeout = Math.min(30000, Math.max(0, Number(timeoutMs) || 0));
+    const isReady = () => {
+      if (!room || room.closed || !room.game) return 'room-closed';
+      if (room.game.status === 'finished') return 'finished';
+      if (typeof sinceTurnSequence === 'number' && room.game.turnSequence > sinceTurnSequence) {
+        return 'turn-advanced';
+      }
+      return null;
+    };
+
+    if (signal?.aborted) {
+      return Promise.resolve({ reason: 'aborted' });
+    }
+
+    const immediate = isReady();
+    if (immediate || cleanTimeout === 0) {
+      return Promise.resolve({ reason: immediate || 'immediate' });
+    }
+
+    if (room.turnWaiters.size >= MAX_WAITERS_PER_ROOM) {
+      return Promise.resolve({ reason: 'too-many-waiters' });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        room.turnWaiters.delete(waiter);
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+      const finish = (reason) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ reason });
+      };
+      const waiter = {
+        check: () => {
+          const r = isReady();
+          if (r) finish(r);
+        },
+      };
+      const onAbort = () => finish('aborted');
+      const timer = setTimeout(() => finish('timeout'), cleanTimeout);
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      room.turnWaiters.add(waiter);
+    });
+  }
+
+  /**
    * Lists public summaries of active rooms (never exposes tokens, private reserved cards,
    * or invite-only friend party room codes).
    */

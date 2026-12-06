@@ -70,8 +70,8 @@ With your \`commentatorToken\`, calling \`get_broadcast_feed(roomCode, token)\` 
 - **Pacing**: Post 1 commentary line per significant turn (avoid spamming multiple lines for the same \`turnSequence\`).
 
 ## 3. Recommended Broadcast Loop
-1. Call \`get_broadcast_feed(roomCode, token, sinceTurnSequence)\`.
-2. Inspect \`broadcastHighlights\`, \`recentTurns\`, and players' \`reserved\` cards.
+1. Call \`get_broadcast_feed(roomCode, token, sinceTurnSequence, waitMs=20000)\` to long-poll cleanly until the next turn completes (no busy-polling!).
+2. Inspect \`broadcastHighlights\`, \`deltaTurns\`, and players' \`reserved\` cards.
 3. Compose a punchy, insightful 1–2 sentence call and send \`post_commentary(roomCode, token, text, tone, author)\`.
 `;
 

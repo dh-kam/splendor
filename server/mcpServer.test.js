@@ -12,7 +12,11 @@ import {
   recordTurnAction,
   finalizeMatchRecord,
 } from './replayStore.js';
-import { createMcpExpressRouter, isAllowedMcpOrigin } from './mcpServer.js';
+import {
+  createMcpExpressRouter,
+  isAllowedMcpOrigin,
+  sanitizeTimelineTurnForViewer,
+} from './mcpServer.js';
 
 /**
  * Helper: Sends an MCP Streamable HTTP JSON-RPC request and parses either JSON or SSE payload.
@@ -678,6 +682,171 @@ test('MCP timeline resource blocks anonymous live reads and masks opponent reser
     }
     assert.equal(got429, true);
   } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('MCP hardening: private friend party rooms block anonymous reads, reserved missed-buy flag stripped, broadcast long-poll wakes on turn, and router.close cleans sessions', async () => {
+  // 1. sanitizeTimelineTurnForViewer strips missed-high-pv-buy side-channel flag for opponent reserved card
+  const sanitized = sanitizeTimelineTurnForViewer(
+    {
+      actorId: 'p1',
+      action: { type: 'take-gems', colors: ['white', 'blue', 'green'] },
+      rationale: 'secret',
+      missedAffordableHighPv: { cardId: 'r3_1', points: 4, source: 'reserved' },
+      strategicFlags: ['missed-high-pv-buy', 'gem-cap-overflow'],
+      preActor: { reservedIds: ['r3_1'] },
+      postActor: { reservedIds: ['r3_1'] },
+    },
+    { isOmniscient: false, viewerPlayerId: 'p2', isMatchFinished: false }
+  );
+  assert.equal(sanitized.missedAffordableHighPv, null);
+  assert.deepEqual(sanitized.strategicFlags, ['gem-cap-overflow']);
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splendor-mcp-audit-'));
+  const roomManager = new RoomManager();
+  const replayStore = new ReplayStore(tempDir);
+
+  // Create a PRIVATE friend party room (mode: 'party')
+  const priv = roomManager.createPartyRoom({ hostPlayerId: 'host_p1', hostName: '친구 호스트' });
+  assert.equal(priv.ok, true);
+
+  // Create an MCP agent room (mode: 'agent') for long-poll broadcast feed test
+  const agentCreated = roomManager.createAgentRoom({
+    seats: [
+      { seatType: 'mcp-agent', name: 'A1' },
+      { seatType: 'mcp-agent', name: 'A2' },
+    ],
+  });
+  roomManager.startPartyRoom(agentCreated.roomCode, agentCreated.room.hostId);
+
+  const executeRecordedAction = (room, actorId, actionFn, { rationale = null } = {}) => {
+    const preCtx = capturePreActionContext(room.game, actorId);
+    const result = actionFn();
+    if (result?.success) {
+      if (room.matchRecorder) {
+        recordTurnAction(room.matchRecorder, room.game, preCtx, {
+          actorId,
+          action: result.action,
+          rationale,
+          visitedNobles: result.visitedNobles || [],
+        });
+      }
+      roomManager.notifyTurnWaiters(room);
+    }
+    return result;
+  };
+
+  const mcpRouter = createMcpExpressRouter({
+    roomManager,
+    replayStore,
+    executeRecordedAction,
+    broadcastRoomState: () => {},
+    emitCommentary: () => {},
+  });
+  const app = express();
+  app.use(express.json({ limit: '256kb' }));
+  app.use('/mcp', mcpRouter);
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const init = await mcpRpc(baseUrl, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'audit', version: '1' } },
+    });
+    const sid = init.sessionId;
+    assert.equal(mcpRouter.activeSessionCount(), 1);
+
+    // 2. Anonymous MCP caller CANNOT inspect private friend party room via get_game_state or state resource
+    const privToolResp = parseToolJson(
+      await mcpRpc(
+        baseUrl,
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'get_game_state', arguments: { roomCode: priv.roomCode } },
+        },
+        { sessionId: sid }
+      )
+    );
+    assert.equal(privToolResp.ok, false);
+    assert.equal(privToolResp.error, 'unauthorized');
+
+    const privResResp = await mcpRpc(
+      baseUrl,
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'resources/read',
+        params: { uri: `splendor://rooms/${priv.roomCode}/state` },
+      },
+      { sessionId: sid }
+    );
+    const privResJson = JSON.parse(privResResp.body.result.contents[0].text);
+    assert.equal(privResJson.error, 'unauthorized');
+
+    // 3. Commentator long-poll on get_broadcast_feed wakes immediately when a turn executes
+    const seqBefore = agentCreated.room.game.turnSequence;
+    const activePlayer = agentCreated.room.game.getCurrentPlayer();
+    const activeSeatToken = agentCreated.room.seatTokens.get(activePlayer.id);
+
+    const feedPromise = mcpRpc(
+      baseUrl,
+      {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'get_broadcast_feed',
+          arguments: {
+            roomCode: agentCreated.roomCode,
+            sinceTurnSequence: seqBefore,
+            waitMs: 5000,
+          },
+        },
+      },
+      { sessionId: sid, bearerToken: agentCreated.commentatorToken }
+    );
+
+    // Trigger a move 60ms later; feedPromise should wake long before 5000ms
+    await new Promise((r) => setTimeout(r, 60));
+    const moveResp = parseToolJson(
+      await mcpRpc(
+        baseUrl,
+        {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: {
+            name: 'take_three_gems',
+            arguments: {
+              roomCode: agentCreated.roomCode,
+              colors: ['white', 'blue', 'green'],
+            },
+          },
+        },
+        { sessionId: sid, bearerToken: activeSeatToken }
+      )
+    );
+    assert.equal(moveResp.ok, true);
+
+    const feedData = parseToolJson(await feedPromise);
+    assert.equal(feedData.ok, true);
+    assert.equal(feedData.wakeReason, 'turn-advanced');
+    assert.ok(feedData.state.turnSequence > seqBefore);
+
+    // 4. router.close() tears down active sessions cleanly
+    mcpRouter.close();
+    assert.equal(mcpRouter.activeSessionCount(), 0);
+  } finally {
+    mcpRouter.close();
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

@@ -303,6 +303,20 @@ export function finalizeMatchRecord(recorder, room) {
       }
     : recorder.finalStandings[0] || null;
 
+  const coWinners =
+    Array.isArray(game.winners) && game.winners.length > 0
+      ? game.winners.map((w) => ({
+          id: w.id,
+          name: w.name,
+          seatType: w.seatType || (w.isAi ? 'builtin-ai' : 'human'),
+          points: w.points,
+          cardCount: w.cards.length,
+        }))
+      : recorder.winner
+        ? [recorder.winner]
+        : [];
+  recorder.winners = coWinners;
+
   return recorder;
 }
 

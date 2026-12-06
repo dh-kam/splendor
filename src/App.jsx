@@ -1,101 +1,22 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
-import { QRCodeSVG } from 'qrcode.react';
+import { GEM_COLORS } from './utils/gemMeta';
 import {
-  Volume2,
-  VolumeX,
-  Music,
-  SlidersHorizontal,
-  ScrollText,
-  RotateCcw,
-  Home,
-  X,
-  Plus,
-  Compass,
-  Tv,
-  Smartphone,
-  Bookmark,
-  ShoppingBag,
-  Check,
-  QrCode,
-  Cast,
-  Users,
-  Sparkles,
-  Play,
-  Bot,
-  BookOpen,
-  Cpu,
-  User,
-  Clock,
-  Radio,
-  Trash2,
-} from 'lucide-react';
-import {
-  SplendorEmblem,
-  FacetedGemSvg,
-  PokerChipStack3D,
-  SteamDeckStack3D,
-  DevelopmentCard,
-  NobleTile,
-  OpponentPortraitPlaque,
-  GemChip,
-} from './components/SplendorVisuals';
-import {
-  GEM_META,
-  GEM_COLORS,
-  ALL_GEM_COLORS,
-  STEAM_TOKEN_ORDER,
-  PORTRAITS,
-  getPlayerPortrait,
-} from './utils/gemMeta';
-import {
-  initAudioUnlock,
-  unlockAudio,
-  isBgmPlaying,
-  subscribeAudioState,
-  setSoundTheme,
-  setMasterVolume,
-  setBgmEnabled,
-  setBgmVolume,
   playCardSelect,
   playChipPick,
   playChipCollect,
   playChipReturn,
   playCardBuy,
   playCardReserve,
-  playCardDeal,
-  playTurnTransition,
-  playNobleFanfare,
-  playVictoryFanfare,
-  playThemePreview,
   playCountdownTick,
 } from './utils/soundFx';
 import { safeStorageGet, safeStorageSet } from './utils/safeStorage';
-import { getSoundTheme, clampVolume, resolveBgmToggleAction } from './utils/soundThemes';
-import { diffGameStates } from './utils/gameEffects';
-import {
-  VelvetAmbience,
-  TabletopEffectsLayer,
-  TurnCountdownSlamOverlay,
-  PortraitTurnBanner,
-} from './components/TabletopEffects';
-import { SoundThemePopover } from './components/SoundThemePopover';
-import { TurnGlowBorder } from './components/TurnGlowBorder';
-import { SetupPortraitCard } from './components/SetupPortraitCard';
-import { SetupRenaissanceBackdrop } from './components/SetupRenaissanceBackdrop';
-import { VictoryModal } from './components/VictoryModal';
-import { PartyQrModal } from './components/PartyQrModal';
-import { CommentaryTicker } from './components/CommentaryTicker';
-import { McpConnectDrawer } from './components/McpConnectDrawer';
-import { ReplayModal } from './components/ReplayModal';
 import { buildVictoryDemoState } from './utils/victoryTally';
 import {
   shouldAcceptStateUpdate,
   shouldPreserveChipSelection,
 } from './utils/stateGuard';
 import {
-  MAX_PARTY_PLAYERS,
-  sanitizeRoomCodeInput,
   normalizeClientRoomCode,
   resolveServerOrigin,
   resolvePublicShareOrigin,
@@ -104,6 +25,22 @@ import {
   getAndroidBridge,
   initCastReceiverListener,
 } from './utils/castBridge';
+import { EMPTY_RETURN_SELECTION } from './utils/cardEconomy';
+import {
+  getInitialRoute,
+  getOrCreatePlayerId,
+  getOrCreateSandboxRoomId,
+  getStoredSessionToken,
+  saveStoredSessionToken,
+  getStoredHostToken,
+  saveStoredHostToken,
+} from './utils/clientSession';
+import { useAudioSettings } from './hooks/useAudioSettings';
+import { useTabletopFx } from './hooks/useTabletopFx';
+import { SetupView } from './views/SetupView';
+import { TvLobbyView } from './views/TvLobbyView';
+import { MobileControllerView } from './views/MobileControllerView';
+import { TabletopView } from './views/TabletopView';
 
 const SERVER_ORIGIN = resolveServerOrigin();
 const socket =
@@ -111,220 +48,15 @@ const socket =
     ? io(SERVER_ORIGIN, { transports: ['websocket', 'polling'] })
     : io({ transports: ['websocket', 'polling'] });
 
-function escapeAttrValue(value) {
-  const str = String(value ?? '');
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    return CSS.escape(str);
-  }
-  return str.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
-}
-
-function getCenterRect(selector) {
-  try {
-    const el = document.querySelector(selector);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2, rect: r };
-  } catch {
-    return null;
-  }
-}
-
-function getStoredSessionToken(scopeKey) {
-  if (!scopeKey) return null;
-  return safeStorageGet('session', `splendor_sess_tok_${scopeKey}`);
-}
-
-function saveStoredSessionToken(scopeKey, token) {
-  if (!scopeKey || !token) return;
-  safeStorageSet('session', `splendor_sess_tok_${scopeKey}`, token);
-}
-
-function canAffordCard(player, card) {
-  if (!player || !card || card.id === 'secret') return false;
-  let goldNeeded = 0;
-  for (const color of GEM_COLORS) {
-    const cost = card.cost?.[color] || 0;
-    const discount = player.discounts?.[color] || 0;
-    const net = Math.max(0, cost - discount);
-    const held = player.gems?.[color] || 0;
-    if (held < net) {
-      goldNeeded += net - held;
-    }
-  }
-  return (player.gems?.gold || 0) >= goldNeeded;
-}
-
-function getCardPaymentBreakdown(player, card) {
-  if (!player || !card) return { items: [], goldNeeded: 0, affordable: false };
-  const items = [];
-  let goldNeeded = 0;
-  for (const color of GEM_COLORS) {
-    const raw = card.cost?.[color] || 0;
-    if (raw === 0) continue;
-    const discount = player.discounts?.[color] || 0;
-    const net = Math.max(0, raw - discount);
-    const held = player.gems?.[color] || 0;
-    const shortfall = Math.max(0, net - held);
-    goldNeeded += shortfall;
-    items.push({ color, raw, discount, net, held, shortfall });
-  }
-  const affordable = (player.gems?.gold || 0) >= goldNeeded;
-  return { items, goldNeeded, affordable };
-}
-
-function getInitialRoute() {
-  const params = new URLSearchParams(window.location.search);
-  const view = params.get('view');
-  const autostart = params.get('autostart') === '1';
-  const victoryDemo = params.get('victoryDemo') === '1';
-  const roomCode = normalizeClientRoomCode(params.get('room') || '');
-  const isCastReceiver = params.get('cast') === '1';
-  if (victoryDemo) {
-    return { viewMode: 'sandbox', autostart: false, victoryDemo: true, roomCode: '', isCastReceiver: false };
-  }
-  if (view === 'tv' || isCastReceiver) {
-    return { viewMode: 'tv', autostart: false, victoryDemo: false, roomCode, isCastReceiver };
-  }
-  if (view === 'player') {
-    return { viewMode: 'player', autostart: false, victoryDemo: false, roomCode, isCastReceiver: false };
-  }
-  if (view === 'sandbox' || autostart) {
-    return { viewMode: 'sandbox', autostart, victoryDemo: false, roomCode: '', isCastReceiver: false };
-  }
-  return { viewMode: 'selector', autostart: false, victoryDemo: false, roomCode, isCastReceiver: false };
-}
-
-function randomClientToken(byteLen = 8) {
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const bytes = new Uint8Array(byteLen);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function getOrCreatePlayerId() {
-  let id = safeStorageGet('local', 'splendor_player_id');
-  if (!id) {
-    id = `p_${randomClientToken(6)}`;
-    safeStorageSet('local', 'splendor_player_id', id);
-  }
-  return id;
-}
-
-function getOrCreateSandboxRoomId() {
-  let id = safeStorageGet('session', 'splendor_sandbox_room_id');
-  if (!id) {
-    id = `sb_${randomClientToken(6)}_${Date.now().toString(36)}`;
-    safeStorageSet('session', 'splendor_sandbox_room_id', id);
-  }
-  return id;
-}
-
-function getStoredHostToken(roomCode) {
-  const norm = normalizeClientRoomCode(roomCode);
-  if (!norm) return null;
-  return safeStorageGet('session', `splendor_host_tok_${norm}`);
-}
-
-function saveStoredHostToken(roomCode, hostToken) {
-  const norm = normalizeClientRoomCode(roomCode);
-  if (!norm || !hostToken) return;
-  safeStorageSet('session', `splendor_host_tok_${norm}`, hostToken);
-}
-
-const EMPTY_RETURN_SELECTION = {
-  white: 0,
-  blue: 0,
-  green: 0,
-  red: 0,
-  black: 0,
-  gold: 0,
-};
-
 function recordLocalSfx(ref, kind) {
   ref.current = { kind, at: Date.now() };
 }
 
-const SETUP_SPEC_SEATS = [
-  {
-    name: '로렌초',
-    role: 'AI 상인',
-    img: PORTRAITS.lorenzo,
-    videoSrc: '/videos/portrait_lorenzo_gesture.mp4',
-    portraitPos: '50% 40%',
-    isHuman: false,
-  },
-  {
-    name: '베아트리체',
-    role: 'AI 상인',
-    img: PORTRAITS.beatrice,
-    videoSrc: '/videos/portrait_beatrice_gesture.mp4?v=3',
-    portraitPos: '50% 22%',
-    isHuman: false,
-  },
-  {
-    name: '코시모',
-    role: 'AI 상인',
-    img: PORTRAITS.cosimo,
-    videoSrc: '/videos/portrait_cosimo_gesture.mp4',
-    portraitPos: '50% 28%',
-    isHuman: false,
-  },
-  {
-    name: '이사벨라',
-    role: 'AI 상인',
-    img: PORTRAITS.duchess,
-    videoSrc: null,
-    portraitPos: '50% 20%',
-    isHuman: false,
-  },
-];
-
-const SETUP_PVE_SEATS = [
-  {
-    name: '베네치아 상인',
-    role: '플레이어',
-    img: PORTRAITS.player,
-    videoSrc: '/videos/portrait_player_gesture.mp4',
-    portraitPos: '50% 24%',
-    isHuman: true,
-  },
-  {
-    name: '로렌초',
-    role: 'AI 상인',
-    img: PORTRAITS.lorenzo,
-    videoSrc: '/videos/portrait_lorenzo_gesture.mp4',
-    portraitPos: '50% 40%',
-    isHuman: false,
-  },
-  {
-    name: '베아트리체',
-    role: 'AI 상인',
-    img: PORTRAITS.beatrice,
-    videoSrc: '/videos/portrait_beatrice_gesture.mp4?v=3',
-    portraitPos: '50% 22%',
-    isHuman: false,
-  },
-  {
-    name: '코시모',
-    role: 'AI 상인',
-    img: PORTRAITS.cosimo,
-    videoSrc: '/videos/portrait_cosimo_gesture.mp4',
-    portraitPos: '50% 28%',
-    isHuman: false,
-  },
-];
-
 export default function App() {
   const initialRoute = getInitialRoute();
   const [viewMode, setViewMode] = useState(initialRoute.viewMode);
-  const [setupTab, setSetupTab] = useState('pve'); // 'pve' | 'spec' | 'local'
+  const [setupTab, setSetupTab] = useState('pve'); // 'pve' | 'spec' | 'mcp' | 'local'
   const [setupCount, setSetupCount] = useState(3); // 3 | 4
-  const [spotlightSeatIdx, setSpotlightSeatIdx] = useState(null);
-  const spotlightRestTimerRef = useRef(null);
-  const lastSpotlightSeatRef = useRef(-1);
   const [playerName, setPlayerName] = useState(
     () => safeStorageGet('local', 'splendor_player_name') || '베네치아 상인'
   );
@@ -334,22 +66,11 @@ export default function App() {
 
   const [gameState, setGameState] = useState(null);
   const [toastMsg, setToastMsg] = useState(null);
-  const [muted, setMuted] = useState(() => safeStorageGet('local', 'splendor_sound_muted') === '1');
-  const [bgmEnabled, setBgmEnabledState] = useState(
-    () => safeStorageGet('local', 'splendor_bgm_enabled') !== '0'
-  );
-  const [bgmPlaying, setBgmPlaying] = useState(() => isBgmPlaying());
-  const [bgmVolume, setBgmVolumeState] = useState(() =>
-    clampVolume(safeStorageGet('local', 'splendor_bgm_volume') ?? 0.52)
-  );
-  const [soundTheme, setSoundThemeState] = useState(() =>
-    getSoundTheme(safeStorageGet('local', 'splendor_sound_theme')).id
-  );
-  const [soundVolume, setSoundVolumeState] = useState(() =>
-    clampVolume(safeStorageGet('local', 'splendor_sound_volume') ?? 0.78)
-  );
-  const [showSoundPanel, setShowSoundPanel] = useState(false);
-  const [soundPanelPlacement, setSoundPanelPlacement] = useState('corner'); // 'corner' | 'dock'
+
+  const audio = useAudioSettings();
+  const fx = useTabletopFx();
+  const { muted, mutedRef, toggleMute, handleToggleBgm, showSoundPanel, setShowSoundPanel } = audio;
+  const { triggerDiffEffects, triggerBankClickSparkle } = fx;
 
   // Tabletop interactive state
   const [selectedGems, setSelectedGems] = useState([]);
@@ -357,8 +78,6 @@ export default function App() {
   const [showChronicle, setShowChronicle] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [inspectedPlayerId, setInspectedPlayerId] = useState(null);
-
-  // Excess gem return state
   const [returnSelection, setReturnSelection] = useState(() => ({ ...EMPTY_RETURN_SELECTION }));
 
   // Mobile controller & Party/Chromecast state
@@ -369,7 +88,7 @@ export default function App() {
   const [isCastReceiver] = useState(initialRoute.isCastReceiver);
   const [castConnected, setCastConnected] = useState(() => getAndroidBridge().isCastConnected());
 
-  // MCP AI Agent Match, Live Commentary & Replay Archive state
+  // MCP AI Agent Match & Replay Archive state
   const [showReplayModal, setShowReplayModal] = useState(false);
   const [replayInitialMatchId, setReplayInitialMatchId] = useState(null);
   const [showMcpDrawer, setShowMcpDrawer] = useState(false);
@@ -381,16 +100,7 @@ export default function App() {
     { seatType: 'builtin-ai', name: '로렌초 (AI)' },
   ]);
 
-  // Dynamic tabletop FX state
-  const [flyingChips, setFlyingChips] = useState([]);
-  const [flyingCards, setFlyingCards] = useState([]);
-  const [sparkles, setSparkles] = useState([]);
-  const [scorePops, setScorePops] = useState([]);
-  const [newlyDealtIds, setNewlyDealtIds] = useState([]);
-  const [playerWhispers, setPlayerWhispers] = useState({});
-  const [scorePulseIds, setScorePulseIds] = useState([]);
-  const [fxBanner, setFxBanner] = useState(null);
-  const [turnTransition, setTurnTransition] = useState(null);
+  // Turn countdown clock state
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [serverClockOffset, setServerClockOffset] = useState(0);
 
@@ -401,7 +111,6 @@ export default function App() {
   const autoCancelSentRef = useRef(false);
   const toastTimerRef = useRef(null);
   const prevStateRef = useRef(null);
-  const mutedRef = useRef(muted);
   const playerIdRef = useRef(playerId);
   const sandboxRoomIdRef = useRef(sandboxRoomId);
   const partyRoomCodeRef = useRef(partyRoomCode);
@@ -411,8 +120,6 @@ export default function App() {
   const actionPendingTimerRef = useRef(null);
   const lastLocalSfxRef = useRef({ kind: '', at: 0 });
   const lastTickedSecondRef = useRef(null);
-  const fxSeqRef = useRef(0);
-  const fxTimersRef = useRef(new Set());
 
   const clearPendingAction = () => {
     actionPendingRef.current = false;
@@ -423,12 +130,12 @@ export default function App() {
   };
 
   const beginPendingAction = () => {
+    clearPendingAction();
     actionPendingRef.current = true;
-    if (actionPendingTimerRef.current) clearTimeout(actionPendingTimerRef.current);
     actionPendingTimerRef.current = setTimeout(() => {
       actionPendingRef.current = false;
       actionPendingTimerRef.current = null;
-    }, 1500);
+    }, 3500);
   };
 
   useEffect(() => {
@@ -491,100 +198,6 @@ export default function App() {
     });
   }, [viewMode, isCastReceiver]);
 
-  useEffect(() => {
-    mutedRef.current = muted;
-    safeStorageSet('local', 'splendor_sound_muted', muted ? '1' : '0');
-  }, [muted]);
-
-  useEffect(() => {
-    setBgmEnabled(bgmEnabled);
-    safeStorageSet('local', 'splendor_bgm_enabled', bgmEnabled ? '1' : '0');
-  }, [bgmEnabled]);
-
-  useEffect(() => {
-    setBgmVolume(bgmVolume);
-    safeStorageSet('local', 'splendor_bgm_volume', String(bgmVolume));
-  }, [bgmVolume]);
-
-  useEffect(() => {
-    setSoundTheme(soundTheme);
-    safeStorageSet('local', 'splendor_sound_theme', soundTheme);
-  }, [soundTheme]);
-
-  useEffect(() => {
-    setMasterVolume(soundVolume);
-    safeStorageSet('local', 'splendor_sound_volume', String(soundVolume));
-  }, [soundVolume]);
-
-  useEffect(() => {
-    initAudioUnlock();
-    return subscribeAudioState((snap) => {
-      setBgmPlaying(Boolean(snap.bgmPlaying));
-    });
-  }, []);
-
-  const handleToggleBgm = () => {
-    const decision = resolveBgmToggleAction({
-      bgmEnabled,
-      isBgmRunning: isBgmPlaying(),
-    });
-    // Execute audio unlock & state change synchronously inside the DOM user gesture
-    // (never inside a React setState updater, which StrictMode invokes twice / asynchronously).
-    if (decision.nextEnabled) {
-      unlockAudio();
-      setBgmEnabled(true, { fromUserGesture: true });
-      if (!bgmEnabled) {
-        setBgmEnabledState(true);
-      }
-    } else {
-      setBgmEnabled(false, { fromUserGesture: true });
-      setBgmEnabledState(false);
-    }
-  };
-
-  const handleBgmVolumeChange = (nextVol) => {
-    const clamped = clampVolume(nextVol);
-    setBgmVolumeState(clamped);
-    setBgmVolume(clamped);
-    if (clamped > 0) {
-      unlockAudio();
-      if (!bgmEnabled) {
-        setBgmEnabledState(true);
-        setBgmEnabled(true, { fromUserGesture: true });
-      } else if (!isBgmPlaying()) {
-        setBgmEnabled(true, { fromUserGesture: true });
-      }
-    } else if (clamped <= 0.001 && bgmEnabled) {
-      setBgmEnabledState(false);
-      setBgmEnabled(false, { fromUserGesture: true });
-    }
-  };
-
-  const handleSelectSoundTheme = (nextThemeId) => {
-    const resolved = setSoundTheme(nextThemeId);
-    setSoundThemeState(resolved);
-    if (!muted) {
-      playThemePreview(resolved, false);
-    }
-  };
-
-  const handleVolumeChange = (nextVol) => {
-    const clamped = clampVolume(nextVol);
-    setSoundVolumeState(clamped);
-    setMasterVolume(clamped);
-    if (clamped > 0 && muted) {
-      setMuted(false);
-    }
-  };
-
-  const scheduleFxCleanup = (fn, ms) => {
-    const t = setTimeout(() => {
-      fxTimersRef.current.delete(t);
-      fn();
-    }, ms);
-    fxTimersRef.current.add(t);
-  };
-
   const showToast = (msg) => {
     setToastMsg(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -593,52 +206,6 @@ export default function App() {
 
   // Socket subscriptions + live state-diff tabletop FX trigger
   useEffect(() => {
-    const nextId = () => {
-      fxSeqRef.current += 1;
-      return `fx_${fxSeqRef.current}`;
-    };
-
-    const resolvePlayerTarget = (pid, gemColor = null, forReserved = false) => {
-      const safePid = escapeAttrValue(pid);
-      let dockEl;
-      try {
-        dockEl = document.querySelector(`[data-dock-merchant="${safePid}"]`);
-      } catch {
-        dockEl = null;
-      }
-      if (dockEl) {
-        if (forReserved) {
-          const res = getCenterRect('[data-dock-reserved="true"]');
-          if (res) return res;
-        }
-        if (gemColor === 'gold') {
-          const g = getCenterRect('[data-dock-gold="true"]');
-          if (g) return g;
-        } else if (gemColor) {
-          const c = getCenterRect(`[data-dock-color="${escapeAttrValue(gemColor)}"]`);
-          if (c) return c;
-        }
-        const r = dockEl.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2, rect: r };
-      }
-      return getCenterRect(`[data-player-plaque="${safePid}"]`);
-    };
-
-    const spawnSparkleAt = (x, y, color = 'gold', delayMs = 0, scale = 1) => {
-      const spId = nextId();
-      const emit = () => {
-        setSparkles((prev) => [...prev, { id: spId, x, y, color, scale }]);
-        scheduleFxCleanup(() => {
-          setSparkles((prev) => prev.filter((s) => s.id !== spId));
-        }, 1050);
-      };
-      if (delayMs > 0) {
-        scheduleFxCleanup(emit, delayMs);
-      } else {
-        emit();
-      }
-    };
-
     const onStateUpdate = (state) => {
       clearPendingAction();
 
@@ -679,8 +246,6 @@ export default function App() {
 
       prevStateRef.current = state;
 
-      // Preserve active chip selection during our own active turn (e.g. while canceling AUTO mode);
-      // drop stale selections whenever turnSequence advances or turn moves away from us.
       const nextCurrent = state.players?.[state.currentPlayerIndex];
       const turnSeqChanged = Boolean(prev && prev.turnSequence !== state.turnSequence);
       const preserveChipPick = shouldPreserveChipSelection(prev, state, playerIdRef.current);
@@ -695,252 +260,11 @@ export default function App() {
         setInspectCard(null);
       }
 
-      if (prev && prev.status === 'playing' && state.status !== 'lobby') {
-        const fx = diffGameStates(prev, state);
-        const isMuted = mutedRef.current;
-        const myId = playerIdRef.current;
-
-        // 1. Flying 3D poker chips: Bank -> Player (longer silky parabolic arc + gem starlight)
-        const nowMs = Date.now();
-        const recentLocal = lastLocalSfxRef.current;
-        const newChips = [];
-        fx.takenGems.forEach(({ playerId: pid, colors }) => {
-          const playedLocally =
-            pid === myId && recentLocal.kind === 'chipCollect' && nowMs - recentLocal.at < 800;
-          if (!playedLocally && colors.length > 0) {
-            playChipCollect(isMuted, colors, pid === myId ? 0.95 : 0.72);
-          }
-          colors.forEach((color, idx) => {
-            const from = getCenterRect(`[data-gem-bank="${escapeAttrValue(color)}"]`);
-            const to = resolvePlayerTarget(pid, color, false);
-            if (from && to) {
-              const id = nextId();
-              const delayMs = idx * 115;
-              newChips.push({
-                id,
-                color,
-                fromX: from.x,
-                fromY: from.y,
-                toX: to.x,
-                toY: to.y,
-                arcY: -86 - (idx % 2) * 32,
-                delayMs,
-              });
-              spawnSparkleAt(from.x, from.y, color, delayMs, 0.72);
-              spawnSparkleAt(to.x, to.y, color, delayMs + 760, 1.05);
-            }
-          });
-        });
-
-        // 2. Spent / returned chips flying back: Player -> Bank (card purchase payment or >10 return)
-        fx.returnedGems.forEach(({ playerId: pid, colors }) => {
-          const playedLocally =
-            pid === myId && recentLocal.kind === 'chipReturn' && nowMs - recentLocal.at < 800;
-          if (!playedLocally && colors.length > 0) {
-            scheduleFxCleanup(
-              () => playChipReturn(isMuted, colors, pid === myId ? 0.92 : 0.7),
-              60
-            );
-          }
-          colors.slice(0, 5).forEach((color, idx) => {
-            const from = resolvePlayerTarget(pid, color, false);
-            const to = getCenterRect(`[data-gem-bank="${escapeAttrValue(color)}"]`);
-            if (from && to) {
-              const delayMs = idx * 75;
-              newChips.push({
-                id: nextId(),
-                color,
-                fromX: from.x,
-                fromY: from.y,
-                toX: to.x,
-                toY: to.y,
-                arcY: -64,
-                delayMs,
-              });
-              spawnSparkleAt(to.x, to.y, color, delayMs + 760, 0.85);
-            }
-          });
-        });
-
-        if (newChips.length > 0) {
-          const ids = new Set(newChips.map((c) => c.id));
-          setFlyingChips((curr) => [...curr, ...newChips]);
-          scheduleFxCleanup(() => {
-            setFlyingChips((curr) => curr.filter((c) => !ids.has(c.id)));
-          }, 1350);
-        }
-
-        // 3. Flying card clone when bought or reserved from board (smooth 0.92s glide + double starlight)
-        const newCards = [];
-        const removedOrigins = [];
-        fx.boardRemovals.forEach(({ card, actorId, action }) => {
-          const from = getCenterRect(`[data-card-id="${escapeAttrValue(card.id)}"]`);
-          const to = actorId
-            ? resolvePlayerTarget(actorId, card.color, action === 'reserve')
-            : null;
-          if (from && to) {
-            const id = nextId();
-            newCards.push({
-              id,
-              card,
-              action,
-              fromX: from.rect.left,
-              fromY: from.rect.top,
-              width: from.rect.width,
-              height: from.rect.height,
-              toX: to.x - from.rect.width / 2,
-              toY: to.y - from.rect.height / 2,
-            });
-            removedOrigins.push({ x: from.x, y: from.y, color: card.color });
-            // Origin shimmer burst + lush destination magic burst
-            spawnSparkleAt(from.x, from.y, action === 'reserve' ? 'gold' : card.color, 0, 1.0);
-            spawnSparkleAt(to.x, to.y, action === 'reserve' ? 'gold' : card.color, 740, 1.25);
-
-            const expectedKind = action === 'reserve' ? 'cardReserve' : 'cardBuy';
-            const playedLocally =
-              actorId === myId && recentLocal.kind === expectedKind && nowMs - recentLocal.at < 800;
-            if (!playedLocally) {
-              const vol = actorId === myId ? 0.95 : 0.72;
-              if (action === 'reserve') playCardReserve(isMuted, vol);
-              else playCardBuy(isMuted, vol);
-            }
-          }
-        });
-
-        if (newCards.length > 0) {
-          const ids = new Set(newCards.map((c) => c.id));
-          setFlyingCards((curr) => [...curr, ...newCards]);
-          scheduleFxCleanup(() => {
-            setFlyingCards((curr) => curr.filter((c) => !ids.has(c.id)));
-          }, 1080);
-        }
-
-        // 4. Newly dealt replacement cards perform long smooth 1.18s 3D card flip from deck
-        if (fx.dealtCardIds.length > 0) {
-          const dealtSet = new Set(fx.dealtCardIds);
-          fx.dealtCardIds.forEach((_, idx) => {
-            scheduleFxCleanup(() => playCardDeal(isMuted, 0.92), 180 + idx * 140);
-          });
-          setNewlyDealtIds((curr) => [...new Set([...curr, ...fx.dealtCardIds])]);
-          // Soft champagne starlight burst right as the flipped card lands face-up
-          removedOrigins.forEach((orig) => {
-            spawnSparkleAt(orig.x, orig.y, 'gold', 960, 0.92);
-          });
-          scheduleFxCleanup(() => {
-            setNewlyDealtIds((curr) => curr.filter((id) => !dealtSet.has(id)));
-          }, 1360);
-        }
-
-        // 5. Floating golden prestige +N popups & score medal bounce
-        if (fx.scoreGains.length > 0) {
-          const pops = [];
-          const pulsed = [];
-          fx.scoreGains.forEach(({ playerId: pid, delta }) => {
-            pulsed.push(pid);
-            const safePid = escapeAttrValue(pid);
-            const medalPos =
-              getCenterRect(`[data-dock-merchant="${safePid}"] .prestige-medal`) ||
-              getCenterRect(`[data-player-plaque="${safePid}"] .prestige-medal`);
-            if (medalPos) {
-              pops.push({ id: nextId(), x: medalPos.x, y: medalPos.y - 14, delta });
-              spawnSparkleAt(medalPos.x, medalPos.y, 'gold', 60, 1.3);
-            }
-          });
-          if (pops.length > 0) {
-            const popIds = new Set(pops.map((p) => p.id));
-            setScorePops((curr) => [...curr, ...pops]);
-            scheduleFxCleanup(() => {
-              setScorePops((curr) => curr.filter((p) => !popIds.has(p.id)));
-            }, 1850);
-          }
-          if (pulsed.length > 0) {
-            const pulsedSet = new Set(pulsed);
-            setScorePulseIds((curr) => [...new Set([...curr, ...pulsed])]);
-            scheduleFxCleanup(() => {
-              setScorePulseIds((curr) => curr.filter((id) => !pulsedSet.has(id)));
-            }, 1150);
-          }
-        }
-
-        // 6. Noble Visit Royal Fanfare & Banner + Twin Golden Starbursts
-        const hasNobleVisit = fx.nobleVisits.length > 0;
-        if (hasNobleVisit) {
-          const visit = fx.nobleVisits[0];
-          playNobleFanfare(isMuted);
-          const bId = nextId();
-          const cleanName = (visit.playerName || '').replace(' (AI)', '');
-          setFxBanner({
-            id: bId,
-            kind: 'noble',
-            text: `귀족 방문 · ${cleanName} (+${visit.noble.points} 승점)`,
-          });
-          spawnSparkleAt(window.innerWidth * 0.42, 68, 'gold', 120, 1.35);
-          spawnSparkleAt(window.innerWidth * 0.58, 68, 'gold', 260, 1.35);
-          scheduleFxCleanup(() => {
-            setFxBanner((curr) => (curr?.id === bId ? null : curr));
-          }, 2850);
-        }
-
-        // 7. Turn-Conclusion Gilded Transition Flourish (signals handoff to the next player)
-        if (fx.turnChangedTo) {
-          const {
-            playerId: toId,
-            playerName: rawToName,
-            isAi: toIsAi,
-            fromPlayerId: fromId,
-            fromPlayerName: rawFromName,
-          } = fx.turnChangedTo;
-          const isSelfTurn = !toIsAi && toId === myId;
-          const cleanFrom = (rawFromName || '').replace(' (AI)', '').trim();
-          const cleanTo = (rawToName || '').replace(' (AI)', '').trim();
-          const tId = nextId();
-
-          setTurnTransition({
-            id: tId,
-            fromId,
-            toId,
-            fromName: cleanFrom,
-            toName: cleanTo,
-            isSelf: isSelfTurn,
-            hideCrest: hasNobleVisit,
-          });
-          playTurnTransition(isMuted, { isSelf: isSelfTurn, subtle: hasNobleVisit });
-          scheduleFxCleanup(() => {
-            setTurnTransition((curr) => (curr?.id === tId ? null : curr));
-          }, 1460);
-
-          if (isSelfTurn) {
-            const portraitPos = getCenterRect(`[data-dock-merchant="${escapeAttrValue(myId)}"] .dock-avatar-frame`);
-            if (portraitPos) {
-              spawnSparkleAt(portraitPos.x + 68, portraitPos.rect.top - 28, 'gold', 120, 0.92);
-            }
-          } else {
-            const nextPlaquePos = getCenterRect(`[data-player-plaque="${escapeAttrValue(toId)}"] .opponent-avatar-frame`);
-            if (nextPlaquePos) {
-              spawnSparkleAt(nextPlaquePos.x, nextPlaquePos.y, 'gold', 150, 0.78);
-            }
-          }
-        }
-
-        // 8. Opponent action whisper bubble
-        if (fx.actorWhisper && fx.actorWhisper.playerId !== myId) {
-          const { playerId: pid, text } = fx.actorWhisper;
-          setPlayerWhispers((curr) => ({ ...curr, [pid]: text }));
-          scheduleFxCleanup(() => {
-            setPlayerWhispers((curr) => {
-              if (curr[pid] !== text) return curr;
-              const copy = { ...curr };
-              delete copy[pid];
-              return copy;
-            });
-          }, 2600);
-        }
-        // 9. Victory Notification Fanfare when match transitions to finished
-        if (state.status === 'finished') {
-          const isHumanWinner = Boolean(state.winner && state.winner.id === myId);
-          scheduleFxCleanup(() => playVictoryFanfare(isMuted, isHumanWinner), 240);
-        }
-      }
+      triggerDiffEffects(prev, state, {
+        myId: playerIdRef.current,
+        isMuted: mutedRef.current,
+        recentLocalSfx: lastLocalSfxRef.current,
+      });
 
       setGameState(state);
     };
@@ -987,12 +311,8 @@ export default function App() {
     const onPartyRoomCreated = ({ roomCode: createdCode, sessionToken, hostToken }) => {
       const normalized = normalizeClientRoomCode(createdCode);
       if (!normalized) return;
-      if (sessionToken) {
-        saveStoredSessionToken(`party_${normalized}`, sessionToken);
-      }
-      if (hostToken) {
-        saveStoredHostToken(normalized, hostToken);
-      }
+      if (sessionToken) saveStoredSessionToken(`party_${normalized}`, sessionToken);
+      if (hostToken) saveStoredHostToken(normalized, hostToken);
       partyRoomCodeRef.current = normalized;
       setPartyRoomCode(normalized);
       setJoinRoomInput(normalized);
@@ -1007,9 +327,7 @@ export default function App() {
     };
 
     const onLocalSessionToken = ({ sessionToken } = {}) => {
-      if (sessionToken) {
-        saveStoredSessionToken('local', sessionToken);
-      }
+      if (sessionToken) saveStoredSessionToken('local', sessionToken);
     };
 
     const onPartyRoomMissing = ({ roomCode: missingCode } = {}) => {
@@ -1075,12 +393,8 @@ export default function App() {
       if (!info?.roomCode) return;
       const normalized = normalizeClientRoomCode(info.roomCode);
       if (normalized) {
-        if (info.sessionToken) {
-          saveStoredSessionToken(`party_${normalized}`, info.sessionToken);
-        }
-        if (info.hostToken) {
-          saveStoredHostToken(normalized, info.hostToken);
-        }
+        if (info.sessionToken) saveStoredSessionToken(`party_${normalized}`, info.sessionToken);
+        if (info.hostToken) saveStoredHostToken(normalized, info.hostToken);
         partyRoomCodeRef.current = normalized;
         setPartyRoomCode(normalized);
         setJoinRoomInput(normalized);
@@ -1117,7 +431,6 @@ export default function App() {
     socket.on('commentary-event', onCommentaryEvent);
     socket.on('connect', onConnect);
 
-    const timers = fxTimersRef.current;
     return () => {
       socket.off('state-update', onStateUpdate);
       socket.off('error-message', onErrorMessage);
@@ -1133,62 +446,10 @@ export default function App() {
       socket.off('connect', onConnect);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (actionPendingTimerRef.current) clearTimeout(actionPendingTimerRef.current);
-      if (spotlightRestTimerRef.current) clearTimeout(spotlightRestTimerRef.current);
-      timers.forEach((t) => clearTimeout(t));
-      timers.clear();
     };
-  }, []);
+  }, [mutedRef, triggerDiffEffects]);
 
-  // Title-screen portrait spotlight scheduler: starts static, highlights one card at a time
-  useEffect(() => {
-    if (spotlightRestTimerRef.current) {
-      clearTimeout(spotlightRestTimerRef.current);
-      spotlightRestTimerRef.current = null;
-    }
-    if (viewMode !== 'selector' || setupTab === 'local' || setupTab === 'mcp') {
-      return undefined;
-    }
-
-    const playableCount = setupTab === 'spec' ? Math.min(setupCount, 3) : setupCount;
-    if (spotlightSeatIdx !== null && spotlightSeatIdx < playableCount) {
-      return undefined;
-    }
-
-    const delayMs = lastSpotlightSeatRef.current < 0 ? 1100 : 1400;
-    spotlightRestTimerRef.current = setTimeout(() => {
-      const nextIdx = (lastSpotlightSeatRef.current + 1) % playableCount;
-      lastSpotlightSeatRef.current = nextIdx;
-      setSpotlightSeatIdx(nextIdx);
-    }, delayMs);
-
-    return () => {
-      if (spotlightRestTimerRef.current) {
-        clearTimeout(spotlightRestTimerRef.current);
-        spotlightRestTimerRef.current = null;
-      }
-    };
-  }, [viewMode, setupTab, setupCount, spotlightSeatIdx]);
-
-  const handleSpotlightComplete = useCallback((finishedIdx) => {
-    lastSpotlightSeatRef.current = finishedIdx;
-    setSpotlightSeatIdx((curr) => (curr === finishedIdx ? null : curr));
-  }, []);
-
-  const handleRequestSpotlight = useCallback((targetIdx) => {
-    if (spotlightRestTimerRef.current) {
-      clearTimeout(spotlightRestTimerRef.current);
-      spotlightRestTimerRef.current = null;
-    }
-    lastSpotlightSeatRef.current = targetIdx;
-    setSpotlightSeatIdx((curr) => (curr === targetIdx ? curr : targetIdx));
-  }, []);
-
-  const handleRemoveFourthSeat = useCallback(() => {
-    setSetupCount(3);
-    setSpotlightSeatIdx((curr) => (curr === 3 ? null : curr));
-  }, []);
-
-  // Register room when viewMode changes (skip redundant register when launchSandboxGame/autostart/victoryDemo runs)
+  // Register room when viewMode changes
   useEffect(() => {
     if (viewMode === 'tv') {
       socket.emit('register-tv', partyRoomCode ? { roomCode: partyRoomCode } : {});
@@ -1201,7 +462,7 @@ export default function App() {
     }
   }, [viewMode, partyRoomCode, playerId, sandboxRoomId, initialRoute.autostart, initialRoute.victoryDemo]);
 
-  // 1-Hz state ticker (200ms boundary poll) for authoritative 30-second turn countdown
+  // 1-Hz state ticker (200ms boundary poll) for authoritative turn countdown
   useEffect(() => {
     if (gameState?.status !== 'playing' || !gameState?.turnDeadlineAt) return undefined;
     const deadline = gameState.turnDeadlineAt;
@@ -1246,7 +507,7 @@ export default function App() {
     });
   };
 
-  // Party Room (Host + up to 3 QR Guests = max 4 players) + Chromecast helpers
+  // Party Room & Chromecast helpers
   const handleCreatePartyRoom = () => {
     const cleanName = playerName.trim() || '베네치아 상인';
     safeStorageSet('local', 'splendor_player_name', cleanName);
@@ -1357,6 +618,15 @@ export default function App() {
     setSelectedGems([]);
     setReturnSelection({ ...EMPTY_RETURN_SELECTION });
     setInspectCard(null);
+    setGameState(null);
+    prevStateRef.current = null;
+    setViewMode('selector');
+  };
+
+  const handleLeaveTvToSelector = () => {
+    socket.emit('leave-tv');
+    partyRoomCodeRef.current = '';
+    setPartyRoomCode('');
     setGameState(null);
     prevStateRef.current = null;
     setViewMode('selector');
@@ -1489,8 +759,7 @@ export default function App() {
     }
   }, [viewMode, gameState?.status]);
 
-  // Global keyboard shortcuts: keep handler in a ref updated via effect so the window listener
-  // binds ONCE instead of detaching/re-attaching on every 150ms countdown clock render.
+  // Global keyboard shortcuts (bound once via ref)
   const keydownHandlerRef = useRef(null);
   useEffect(() => {
     keydownHandlerRef.current = (e) => {
@@ -1504,7 +773,7 @@ export default function App() {
       }
 
       if (e.key === 'm' || e.key === 'M') {
-        setMuted((prev) => !prev);
+        toggleMute();
         return;
       }
 
@@ -1528,7 +797,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Identify active player and bottom-dock merchant
+  // Derived active turn & player state
   const players = gameState?.players || [];
   const currentPlayer = players[gameState?.currentPlayerIndex] || null;
   const humanPlayer = players.find((p) => p.id === playerId) || null;
@@ -1549,7 +818,7 @@ export default function App() {
 
   const leftOpponents = players.filter((p) => p.id !== dockMerchant?.id);
 
-  // Authoritative 30-second turn countdown (skew-corrected against serverNow)
+  // Authoritative turn countdown (skew-corrected against serverNow)
   const turnDurationMs = gameState?.turnDurationMs || 30000;
   const isTurnClockActive =
     gameState?.status === 'playing' && typeof gameState?.turnDeadlineAt === 'number';
@@ -1569,7 +838,7 @@ export default function App() {
     currentPlayer?.id === humanPlayer.id &&
     !humanPlayer.isAi;
 
-  // Trigger tense Renaissance timpani/clock cue once per second during 10..1 on the human player's turn
+  // Countdown tick SFX during 10..1 on the human player's turn
   useEffect(() => {
     if (!isHumanActiveClock || !isTurnUrgent || turnRemainingSec === null) {
       lastTickedSecondRef.current = null;
@@ -1580,7 +849,7 @@ export default function App() {
       lastTickedSecondRef.current = tickKey;
       playCountdownTick(mutedRef.current, turnRemainingSec);
     }
-  }, [isHumanActiveClock, isTurnUrgent, turnRemainingSec, gameState?.turnSequence]);
+  }, [isHumanActiveClock, isTurnUrgent, turnRemainingSec, gameState?.turnSequence, mutedRef]);
 
   const handleCancelAutoMode = ({ silent = false } = {}) => {
     if (!humanPlayer || humanPlayer.isAi || !humanPlayer.autoMode) return;
@@ -1592,7 +861,6 @@ export default function App() {
     }
   };
 
-  // Card selection inspection with subtle tier-scaled Renaissance audio cue
   const handleInspectCard = (card, fromReserved = false) => {
     if (!card || card.id === 'secret') return;
     handleCancelAutoMode();
@@ -1600,7 +868,6 @@ export default function App() {
     setInspectCard({ card, fromReserved });
   };
 
-  // Gem selection logic (functional update + clear feedback on rule constraints)
   const availableDistinctGems = GEM_COLORS.filter((c) => (gameState?.gems?.[c] || 0) > 0).length;
   const requiredDistinctGems = Math.min(3, availableDistinctGems);
 
@@ -1617,13 +884,10 @@ export default function App() {
     const alreadyPicked = selectedGems.filter((c) => c === color).length;
     const uniqueCount = new Set(selectedGems).size;
 
-    // Already picked 3 distinct colors and tapping a 4th color: explain clearly instead of silent no-op
     if (alreadyPicked === 0 && selectedGems.length >= 3 && uniqueCount === 3) {
       showToast('이미 3개 색상을 선택했습니다. "보석 가져오기"를 누르거나 선택한 칩을 눌러 해제하세요.');
       return;
     }
-
-    // Tapping a single already-selected color when bank < 4: explain why taking 2 of same color is unavailable
     if (alreadyPicked === 1 && selectedGems.length === 1 && bankCount < 4) {
       showToast('같은 색 2개는 은행에 4개 이상 남았을 때만 가져올 수 있습니다.');
     }
@@ -1632,50 +896,19 @@ export default function App() {
       alreadyPicked === 2 ||
       (alreadyPicked === 1 && !(selectedGems.length === 1 && bankCount >= 4));
     playChipPick(muted, color, willDeselect ? -1 : selectedGems.length);
-
-    // Immediate gem-matched magic starlight burst right on the clicked poker chip stack
-    const bankPos = getCenterRect(`[data-gem-bank="${escapeAttrValue(color)}"]`);
-    if (bankPos) {
-      fxSeqRef.current += 1;
-      const spId = `fx_click_${fxSeqRef.current}`;
-      setSparkles((prev) => [
-        ...prev,
-        { id: spId, x: bankPos.x + 12, y: bankPos.y - 4, color, scale: 0.82 },
-      ]);
-      scheduleFxCleanup(() => {
-        setSparkles((prev) => prev.filter((s) => s.id !== spId));
-      }, 950);
-    }
+    triggerBankClickSparkle(color);
 
     setSelectedGems((prev) => {
       const sameColorCount = prev.filter((c) => c === color).length;
       const uniqueColors = new Set(prev);
 
-      // If already picked 2 of this color -> clear it
-      if (sameColorCount === 2) {
-        return prev.filter((c) => c !== color);
-      }
-
-      // If picked 1 of this color as the ONLY pick, and bank >= 4 -> upgrade to 2 of same color!
+      if (sameColorCount === 2) return prev.filter((c) => c !== color);
       if (sameColorCount === 1) {
-        if (prev.length === 1 && bankCount >= 4) {
-          return [color, color];
-        }
-        // Otherwise deselect this color
+        if (prev.length === 1 && bankCount >= 4) return [color, color];
         return prev.filter((c) => c !== color);
       }
-
-      // Currently 0 of this color picked:
-      // If we already have a pair (e.g., [blue, blue]), switch to picking this new color
-      if (prev.length === 2 && uniqueColors.size === 1) {
-        return [color];
-      }
-
-      // Already 3 different colors picked -> keep current selection
-      if (prev.length >= 3) {
-        return prev;
-      }
-
+      if (prev.length === 2 && uniqueColors.size === 1) return [color];
+      if (prev.length >= 3) return prev;
       return [...prev, color];
     });
   };
@@ -1775,2046 +1008,251 @@ export default function App() {
       playerId: humanPlayer.id,
       gemCounts: returnSelection,
     });
-    setReturnSelection({ white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 });
+    setReturnSelection({ ...EMPTY_RETURN_SELECTION });
   };
 
-  // =========================================================================
-  // VIEW 1: STEAM-STYLE SETUP / TITLE SCREEN
-  // =========================================================================
-  if (viewMode === 'selector') {
-    const nobleRuleCount = setupCount === 4 ? 5 : 4;
-    const gemRuleCount = setupCount === 4 ? 7 : 5;
+  const handleExplicitRestart = () => {
+    clearPendingAction();
+    pendingExplicitResetRef.current = true;
+    autoCancelSentRef.current = false;
+    setConfirmRestart(false);
+    setSelectedGems([]);
+    setReturnSelection({ ...EMPTY_RETURN_SELECTION });
+    setInspectCard(null);
+    socket.emit('restart-game', {
+      trigger: 'explicit-user-restart',
+      explicitConfirm: true,
+      roomCode: activeRoomCode || undefined,
+      hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+    });
+  };
 
-    const seatConfigs = setupTab === 'spec' ? SETUP_SPEC_SEATS : SETUP_PVE_SEATS;
-
-    const activeThemeMeta = getSoundTheme(soundTheme);
-
-    return (
-      <main className="setup-stage">
-        <SetupRenaissanceBackdrop />
-        <VelvetAmbience variant="setup" />
-        {toastMsg && <div className="steam-toast" role="alert">{toastMsg}</div>}
-
-        <div className="setup-sound-corner-group">
-          <button
-            type="button"
-            className="setup-sound-corner-btn"
-            onClick={() => handleOpenReplayArchive(null)}
-            data-testid="open-replay-archive-btn"
-            aria-label="경기 기보 및 전략 복기 열기"
-            title="저장된 경기 기보 · AI 전략 복기"
-          >
-            <BookOpen size={15} />
-            <span>기보 · 복기</span>
-          </button>
-
-          <button
-            type="button"
-            className={`setup-sound-corner-btn is-bgm ${bgmEnabled ? 'is-active' : ''}`}
-            onClick={handleToggleBgm}
-            data-bgm-toggle="true"
-            aria-pressed={bgmEnabled && bgmPlaying}
-            aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
-            title={
-              bgmEnabled
-                ? bgmPlaying
-                  ? '배경음악 끄기 (B)'
-                  : '클릭하여 배경음악 재생 시작 (B)'
-                : '배경음악 켜기 (B)'
-            }
-          >
-            <Music size={15} />
-            <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`setup-sound-corner-btn ${showSoundPanel ? 'is-active' : ''}`}
-            onClick={() => {
-              setSoundPanelPlacement('corner');
-              setShowSoundPanel((v) => !v);
-            }}
-            data-sound-settings="true"
-            aria-label="르네상스 음향 테마 및 효과음 설정"
-            aria-expanded={showSoundPanel}
-          >
-            {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-            <span>{muted ? '효과음 꺼짐' : activeThemeMeta.name}</span>
-          </button>
-        </div>
-
-        {showSoundPanel && (
-          <SoundThemePopover
-            soundTheme={soundTheme}
-            onSelectTheme={handleSelectSoundTheme}
-            bgmEnabled={bgmEnabled}
-            onToggleBgm={handleToggleBgm}
-            bgmVolume={bgmVolume}
-            onBgmVolumeChange={handleBgmVolumeChange}
-            muted={muted}
-            onToggleMute={() => setMuted((m) => !m)}
-            volume={soundVolume}
-            onVolumeChange={handleVolumeChange}
-            onClose={() => setShowSoundPanel(false)}
-            placement="corner"
-          />
-        )}
-
-        <div className="setup-top-bar">
-          <SplendorEmblem />
-          <div className="setup-mode-tabs" role="tablist" aria-label="게임 모드 선택">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={setupTab === 'pve'}
-              className={`setup-tab-btn ${setupTab === 'pve' ? 'is-active' : ''}`}
-              onClick={() => setSetupTab('pve')}
-            >
-              솔로 대전 (1인 vs AI)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={setupTab === 'spec'}
-              className={`setup-tab-btn ${setupTab === 'spec' ? 'is-active' : ''}`}
-              onClick={() => setSetupTab('spec')}
-            >
-              AI 관전
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={setupTab === 'mcp'}
-              className={`setup-tab-btn ${setupTab === 'mcp' ? 'is-active' : ''}`}
-              data-testid="setup-tab-mcp"
-              onClick={() => setSetupTab('mcp')}
-            >
-              MCP 에이전트
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={setupTab === 'local'}
-              className={`setup-tab-btn ${setupTab === 'local' ? 'is-active' : ''}`}
-              onClick={() => setSetupTab('local')}
-            >
-              TV · 모바일 로컬
-            </button>
-          </div>
-        </div>
-
-        {setupTab === 'local' ? (
-          <section className="local-multi-grid">
-            <div className="local-mode-card">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div className="local-card-icon-row">
-                  <QrCode size={42} color="#e2bd6d" />
-                  <span className="local-cap-badge">본인 포함 최대 {MAX_PARTY_PLAYERS}명</span>
-                </div>
-                <h3>호스트 파티 방 만들기 (QR 초대)</h3>
-                <p>
-                  내 휴대폰이 방장(1번)이 되어 새 파티 방을 열고, 친구 최대 3명을 QR 코드로 초대합니다.
-                  Chromecast에 연결하면 현재 게임 보드가 TV에 실시간 표시됩니다.
-                </p>
-                <input
-                  type="text"
-                  className="setup-name-input"
-                  value={playerName}
-                  maxLength={14}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  placeholder="방장 상인 이름"
-                  aria-label="방장 상인 이름"
-                />
-              </div>
-              <button
-                type="button"
-                className="btn-gilded-primary"
-                data-testid="create-party-btn"
-                onClick={handleCreatePartyRoom}
-              >
-                <QrCode size={18} />
-                파티 방 만들기 (QR 초대)
-              </button>
-            </div>
-
-            <div className="local-mode-card">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div className="local-card-icon-row">
-                  <Tv size={42} color="#e2bd6d" />
-                  <span className="local-cap-badge">코드 참가 · TV 보드</span>
-                </div>
-                <h3>친구 방 참가 / Chromecast TV 보드</h3>
-                <p>
-                  친구가 공유한 6자리 방 코드를 입력해 모바일로 참가하거나,
-                  거실 TV·모니터에서 해당 방의 공용 게임 보드를 바로 열 수 있습니다.
-                </p>
-                <input
-                  type="text"
-                  className="setup-name-input local-room-input numeric"
-                  value={joinRoomInput}
-                  maxLength={6}
-                  onChange={(e) => setJoinRoomInput(sanitizeRoomCodeInput(e.target.value))}
-                  placeholder="6자리 방 코드 (예: K8M4QX)"
-                  aria-label="참가할 6자리 방 코드"
-                />
-              </div>
-              <div className="local-dual-actions">
-                <button
-                  type="button"
-                  className="btn-gilded-primary"
-                  onClick={() => handleJoinPartyRoom(joinRoomInput)}
-                >
-                  <Smartphone size={17} />
-                  {joinRoomInput ? '코드로 참가' : '모바일 참가'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-gilded-secondary"
-                  onClick={() => handleOpenTvForRoom(joinRoomInput)}
-                >
-                  <Tv size={17} />
-                  TV 보드 열기
-                </button>
-              </div>
-            </div>
-          </section>
-        ) : setupTab === 'mcp' ? (
-          <section className="mcp-setup-grid" aria-label="MCP AI 에이전트 혼합 대국 설정" data-testid="mcp-setup-panel">
-            <div className="local-mode-card mcp-setup-card">
-              <div className="mcp-setup-card-head">
-                <div className="local-card-icon-row">
-                  <Bot size={36} color="#e2bd6d" aria-hidden="true" />
-                  <span className="local-cap-badge">인간 · MCP 에이전트 · 내장 AI 혼합</span>
-                </div>
-                <h3>좌석 구성 ({agentSeats.length} / 4인)</h3>
-                <p>
-                  각 좌석을 플레이어, 외부 MCP AI 에이전트, 내장 AI 중 원하는 조합으로 자유롭게 구성하세요.
-                </p>
-              </div>
-
-              <div className="mcp-builder-seats">
-                {agentSeats.map((seat, idx) => (
-                  <div key={`cfg-seat-${idx}`} className="mcp-builder-row">
-                    <span className="mcp-seat-idx numeric">{idx + 1}</span>
-                    <div className="mcp-seat-type-group" role="group" aria-label={`${idx + 1}번 좌석 유형`}>
-                      {[
-                        { id: 'human', label: '플레이어', Icon: User },
-                        { id: 'mcp-agent', label: 'MCP AI', Icon: Bot },
-                        { id: 'builtin-ai', label: '내장 AI', Icon: Cpu },
-                      ].map(({ id, label, Icon }) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`mcp-type-btn ${seat.seatType === id ? 'is-active' : ''}`}
-                          onClick={() => handleUpdateAgentSeat(idx, { seatType: id })}
-                        >
-                          <Icon size={13} aria-hidden="true" />
-                          <span>{label}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      type="text"
-                      className="mcp-seat-name-input"
-                      maxLength={20}
-                      value={seat.seatType === 'human' && idx === 0 && !seat.name ? playerName : seat.name}
-                      onChange={(e) => {
-                        if (seat.seatType === 'human' && idx === 0) setPlayerName(e.target.value);
-                        handleUpdateAgentSeat(idx, { name: e.target.value });
-                      }}
-                      placeholder={seat.seatType === 'human' ? '플레이어 이름' : '에이전트 이름'}
-                      aria-label={`${idx + 1}번 좌석 이름`}
-                    />
-                    {agentSeats.length > 2 && (
-                      <button
-                        type="button"
-                        className="mcp-seat-remove-btn"
-                        onClick={() => handleRemoveAgentSeat(idx)}
-                        aria-label={`${idx + 1}번 좌석 제거`}
-                        title="좌석 제거"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {agentSeats.length < 4 && (
-                <button
-                  type="button"
-                  className="btn-gilded-secondary"
-                  style={{ padding: '9px 14px', fontSize: '0.88rem' }}
-                  onClick={handleAddAgentSeat}
-                >
-                  <Plus size={15} aria-hidden="true" /> 좌석 추가 (최대 4인)
-                </button>
-              )}
-            </div>
-
-            <div className="local-mode-card mcp-setup-card">
-              <div className="mcp-setup-card-head">
-                <div className="local-card-icon-row">
-                  <Radio size={36} color="#e2bd6d" aria-hidden="true" />
-                  <span className="local-cap-badge">/mcp Streamable HTTP · 전지적 중계 · 자동 기보</span>
-                </div>
-                <h3>에이전트 턴 제한 및 MCP 연결</h3>
-                <p>
-                  외부 AI 에이전트는 <code>/mcp</code> 엔드포인트로 규칙 스킬·합법 행동 조회 및 카드/보석 제어를 수행하며, 별도 중계 AI는 비공개 킵 카드까지 관찰해 화면 상단 자막으로 실시간 중계합니다.
-                </p>
-              </div>
-
-              <div className="mcp-timeout-block">
-                <span className="mcp-field-caption">
-                  <Clock size={13} aria-hidden="true" /> MCP 에이전트 턴 제한시간 (인간 좌석은 기본 30초)
-                </span>
-                <div className="mcp-timeout-options" role="group" aria-label="에이전트 턴 제한시간 선택">
-                  {[
-                    { ms: 30000, label: '30초' },
-                    { ms: 60000, label: '60초' },
-                    { ms: 90000, label: '90초' },
-                    { ms: 0, label: '무제한' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.ms}
-                      type="button"
-                      className={`mcp-type-btn ${agentTimeoutMs === opt.ms ? 'is-active' : ''}`}
-                      onClick={() => setAgentTimeoutMs(opt.ms)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mcp-feature-summary">
-                <span>• MCP 스킬 리소스 제공 (규칙 · 전략 · 중계 · 복기 가이드)</span>
-                <span>• 경기 종료 시 턴별 선택·사고 근거를 로컬 JSON 기보로 영구 저장</span>
-              </div>
-
-              <button
-                type="button"
-                className="btn-gilded-primary"
-                data-testid="create-agent-room-btn"
-                onClick={handleCreateAgentRoom}
-              >
-                <Bot size={18} aria-hidden="true" />
-                MCP 대전 방 생성 · 토큰 발급
-              </button>
-            </div>
-          </section>
-        ) : (
-          <section className="setup-workspace" aria-label="대전 설정">
-            {/* Left 2x2 Ornate Portrait Grid */}
-            <div className="setup-portrait-grid">
-              {seatConfigs.slice(0, 3).map((seat, idx) => (
-                <SetupPortraitCard
-                  key={`${setupTab}-seat-${idx}`}
-                  seat={seat}
-                  seatIndex={idx}
-                  isSpotlight={spotlightSeatIdx === idx}
-                  onSpotlightComplete={handleSpotlightComplete}
-                  onRequestSpotlight={handleRequestSpotlight}
-                  playerName={seat.isHuman ? playerName : undefined}
-                  onPlayerNameChange={seat.isHuman ? setPlayerName : undefined}
-                />
-              ))}
-
-              {/* 4th Seat: Toggleable between + Add Merchant and 4th AI Portrait */}
-              {setupCount === 4 ? (
-                <SetupPortraitCard
-                  key={`${setupTab}-seat-3`}
-                  seat={seatConfigs[3]}
-                  seatIndex={3}
-                  isSpotlight={spotlightSeatIdx === 3}
-                  onSpotlightComplete={handleSpotlightComplete}
-                  onRequestSpotlight={handleRequestSpotlight}
-                  onRemoveSeat={handleRemoveFourthSeat}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="setup-seat-add"
-                  onClick={() => setSetupCount(4)}
-                  aria-label="4번째 AI 상인 추가하여 4인 대전으로 변경"
-                >
-                  <div className="setup-add-medallion">
-                    <Compass size={42} />
-                  </div>
-                  <span className="setup-add-label">
-                    <Plus size={19} style={{ display: 'inline', verticalAlign: '-3px' }} /> 4번째 상인 추가
-                  </span>
-                  <span className="setup-add-hint">클릭하여 4인 대전으로 확장</span>
-                </button>
-              )}
-            </div>
-
-            {/* Right Antique Dark-Plum Rulebook Plaque */}
-            <aside className="setup-rulebook" aria-label="대전 규칙 요약">
-              <span className="setup-card-sheen is-rulebook" aria-hidden="true" />
-              <span className="setup-card-glint glint-a" aria-hidden="true" />
-              <span className="setup-card-glint glint-b" aria-hidden="true" />
-              <div className="setup-rule-header">
-                <h2 className="setup-rule-title">{setupCount}인 길드 대전</h2>
-                <div className="setup-rule-divider" />
-              </div>
-
-              <ul className="setup-rule-list">
-                <li>
-                  <span className="setup-rule-key">참가 귀족 타일</span>
-                  <span className="setup-rule-val numeric">{nobleRuleCount}명</span>
-                </li>
-                <li>
-                  <span className="setup-rule-key">황금 조커 토큰</span>
-                  <span className="setup-rule-val numeric">5개</span>
-                </li>
-                <li>
-                  <span className="setup-rule-key">색상별 보석 토큰</span>
-                  <span className="setup-rule-val numeric">{gemRuleCount}개</span>
-                </li>
-              </ul>
-
-              <div className="setup-victory-seal">
-                <div className="setup-seal-circle" aria-label="승리 목표 승점 15점">
-                  <span className="setup-seal-num">15</span>
-                </div>
-                <span className="setup-seal-caption">15점 달성 시 승리</span>
-              </div>
-
-              <button
-                type="button"
-                className="btn-gilded-primary"
-                data-start="true"
-                onClick={() => launchSandboxGame(setupTab === 'spec' ? 'spec' : 'pve', setupCount)}
-              >
-                {setupTab === 'spec' ? 'AI 대전 관전 시작' : '게임 시작'}
-              </button>
-            </aside>
-          </section>
-        )}
-
-        <p className="setup-control-hint">
-          {setupTab === 'local'
-            ? 'TV 보드의 QR 코드를 스마트폰으로 스캔해 최대 4인 로컬 멀티플레이를 즐기세요'
-            : setupTab === 'mcp'
-              ? 'Streamable HTTP /mcp로 AI 에이전트와 중계 AI를 연결하고, 경기 후 기보 복기로 전략을 고도화하세요'
-              : 'Enter · Space 바로 시작  ·  보석 3종 수집 · 개발 카드 구매 · 귀족 후원 15점 선취'}
-        </p>
-
-        {showReplayModal && (
-          <ReplayModal
-            apiOrigin={SERVER_ORIGIN}
-            initialMatchId={replayInitialMatchId}
-            onClose={() => setShowReplayModal(false)}
-          />
-        )}
-      </main>
-    );
-  }
-
-  // =========================================================================
-  // VIEW 2: TV / CHROMECAST LOBBY (waiting for phones to join)
-  // =========================================================================
-  if (viewMode === 'tv' && (!gameState || gameState.status === 'lobby')) {
-    const mobileUrl = partyJoinUrl;
-    const maxSeats = gameState?.maxPlayers || MAX_PARTY_PLAYERS;
-
-    return (
-      <main className="tv-lobby-shell" data-cast-receiver={isCastReceiver ? 'true' : 'false'}>
-        {toastMsg && <div className="steam-toast" role="alert">{toastMsg}</div>}
-        {!isCastReceiver && (
-          <div className="setup-sound-corner-group" data-testid="top-audio-bar">
-            <button
-              type="button"
-              className={`setup-sound-corner-btn is-bgm ${bgmEnabled ? 'is-active' : ''}`}
-              onClick={handleToggleBgm}
-              data-bgm-toggle="true"
-              aria-pressed={bgmEnabled && bgmPlaying}
-              aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
-            >
-              <Music size={15} />
-              <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
-            </button>
-            <button
-              type="button"
-              className={`setup-sound-corner-btn ${!muted ? 'is-active' : ''}`}
-              onClick={() => setMuted((m) => !m)}
-              data-sfx-toggle="true"
-              aria-pressed={!muted}
-              aria-label={muted ? '효과음 켜기' : '효과음 끄기'}
-            >
-              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-              <span>{muted ? '효과음 OFF' : '효과음 ON'}</span>
-            </button>
-            <button
-              type="button"
-              className={`setup-sound-corner-btn ${showSoundPanel ? 'is-active' : ''}`}
-              onClick={() => {
-                setSoundPanelPlacement('corner');
-                setShowSoundPanel((v) => !v);
-              }}
-              data-sound-settings="true"
-              aria-label="르네상스 음향 테마 및 음량 설정"
-              aria-expanded={showSoundPanel}
-            >
-              <SlidersHorizontal size={14} />
-              <span>{getSoundTheme(soundTheme).name}</span>
-            </button>
-          </div>
-        )}
-        {!isCastReceiver && showSoundPanel && (
-          <SoundThemePopover
-            soundTheme={soundTheme}
-            onSelectTheme={handleSelectSoundTheme}
-            bgmEnabled={bgmEnabled}
-            onToggleBgm={handleToggleBgm}
-            bgmVolume={bgmVolume}
-            onBgmVolumeChange={handleBgmVolumeChange}
-            muted={muted}
-            onToggleMute={() => setMuted((m) => !m)}
-            volume={soundVolume}
-            onVolumeChange={handleVolumeChange}
-            onClose={() => setShowSoundPanel(false)}
-            placement="corner"
-          />
-        )}
-        <SplendorEmblem />
-        <div className="tv-lobby-grid">
-          <div className="tv-panel" style={{ alignItems: 'center', textAlign: 'center' }}>
-            <h2 className="setup-rule-title" style={{ fontSize: '1.25rem' }}>
-              {activeRoomCode ? `파티 방 · ${activeRoomCode}` : '모바일 참가 QR'}
-            </h2>
-            <div className="qr-frame">
-              <QRCodeSVG value={mobileUrl} size={188} level="M" />
-            </div>
-            <p style={{ fontSize: '0.8rem', color: 'var(--ink-secondary)', margin: 0 }}>
-              스마트폰 카메라로 스캔해 최대 {maxSeats}명까지 함께 참가하세요.
-            </p>
-            <p style={{ fontSize: '0.74rem', color: 'var(--ink-muted)', wordBreak: 'break-all', margin: 0 }}>
-              {mobileUrl}
-            </p>
-          </div>
-
-          <div className="tv-panel" style={{ justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-                <h2 className="setup-rule-title" style={{ fontSize: '1.25rem', margin: 0 }}>
-                  참가 대기 상인 ({players.length} / {maxSeats})
-                </h2>
-                {isCastReceiver && (
-                  <span className="tv-cast-pill">
-                    <Cast size={13} /> Chromecast TV
-                  </span>
-                )}
-              </div>
-              {players.length === 0 ? (
-                <p style={{ color: 'var(--ink-muted)', fontSize: '0.92rem' }}>
-                  {activeRoomCode
-                    ? `방 코드 ${activeRoomCode}에 연결 중입니다. 호스트 휴대폰에서 친구를 초대해 주세요.`
-                    : '호스트 휴대폰에서 파티 방을 만들거나 QR 코드를 스캔해 입장하세요.'}
-                </p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {players.map((p, idx) => (
-                    <div key={p.id} className="victory-row">
-                      <span style={{ fontWeight: 700 }}>
-                        {idx + 1}. {p.name}
-                        {gameState?.hostId === p.id ? ' (방장)' : ''}
-                      </span>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--gold-primary)' }}>
-                        {p.isAi ? 'AI 상인' : '준비 완료'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {isCastReceiver ? (
-              <p className="tv-cast-wait-note">
-                방장 스마트폰에서 <strong>게임 시작</strong>을 누르면 이 TV 화면이 바로 게임 보드로 전환됩니다.
-              </p>
-            ) : (
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <button
-                  type="button"
-                  className="btn-gilded-primary"
-                  disabled={players.length < 2 || Boolean(activeRoomCode && gameState?.hostId !== playerId)}
-                  onClick={handleStartPartyGame}
-                >
-                  {activeRoomCode && gameState?.hostId !== playerId
-                    ? `방장 시작 대기 (${players.length}/${maxSeats})`
-                    : `게임 시작 (${players.length}인)`}
-                </button>
-                <button
-                  type="button"
-                  className="btn-gilded-secondary"
-                  onClick={() => {
-                    socket.emit('leave-tv');
-                    partyRoomCodeRef.current = '';
-                    setPartyRoomCode('');
-                    setGameState(null);
-                    prevStateRef.current = null;
-                    setViewMode('selector');
-                  }}
-                >
-                  돌아가기
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </main>
-    );
-  }
-
-  // =========================================================================
-  // VIEW 3: MOBILE HANDHELD CONTROLLER (?view=player&room=CODE)
-  // =========================================================================
-  if (viewMode === 'player') {
-    const joinedMe = players.find((p) => p.id === playerId);
-    const isPartyHost = Boolean(gameState?.hostId && gameState.hostId === playerId);
-    const maxSeats = gameState?.maxPlayers || MAX_PARTY_PLAYERS;
-    const remainingSeats = Math.max(0, maxSeats - players.length);
-    const mobileIsMyTurn =
-      gameState?.status === 'playing' &&
-      Boolean(joinedMe) &&
-      currentPlayer?.id === joinedMe.id &&
-      !joinedMe.requiresGemReturn;
-
-    if (!joinedMe) {
-      const targetCode = normalizeClientRoomCode(joinRoomInput || partyRoomCode);
-      return (
-        <main className="mobile-shell" style={{ justifyContent: 'center' }}>
-          {toastMsg && <div className="steam-toast" role="alert">{toastMsg}</div>}
-          <div style={{ textAlign: 'center', marginBottom: '8px' }}>
-            <SplendorEmblem compact />
-          </div>
-          <div className="mobile-panel">
-            <h2 className="modal-title">
-              {targetCode ? `파티 방 참가 (${targetCode})` : '상인 길드 입장'}
-            </h2>
-            <p className="mobile-join-hint">
-              {targetCode
-                ? `방장 포함 최대 ${MAX_PARTY_PLAYERS}명까지 함께 플레이할 수 있습니다.`
-                : '방 코드를 입력해 친구 방에 참가하거나 새 파티 방을 만드세요.'}
-            </p>
-            <input
-              type="text"
-              className="setup-name-input"
-              value={playerName}
-              maxLength={14}
-              onChange={(e) => setPlayerName(e.target.value)}
-              placeholder="상인 이름"
-              aria-label="상인 이름"
-            />
-            <input
-              type="text"
-              className="setup-name-input local-room-input numeric"
-              value={joinRoomInput}
-              maxLength={6}
-              onChange={(e) => setJoinRoomInput(sanitizeRoomCodeInput(e.target.value))}
-              placeholder="6자리 방 코드 (QR 스캔 시 자동 입력)"
-              aria-label="6자리 방 코드"
-            />
-            <button
-              type="button"
-              className="btn-gilded-primary"
-              data-testid="mobile-join-submit"
-              onClick={() => handleJoinPartyRoom(joinRoomInput || partyRoomCode)}
-            >
-              {targetCode ? '파티 방 참가하기' : '테이블 참가하기'}
-            </button>
-            {!targetCode && (
-              <button
-                type="button"
-                className="btn-gilded-secondary"
-                onClick={handleCreatePartyRoom}
-              >
-                <QrCode size={16} />
-                새 파티 방 만들기 (호스트)
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-gilded-secondary"
-              onClick={handleLeaveParty}
-            >
-              메인 화면으로
-            </button>
-          </div>
-        </main>
-      );
+  const handleEndOfGameRestart = () => {
+    if (gameState?.roomId === 'victory_demo') {
+      launchSandboxGame('pve', 3);
+      return;
     }
+    pendingExplicitResetRef.current = true;
+    autoCancelSentRef.current = false;
+    socket.emit('restart-game', {
+      trigger: 'end-of-game',
+      explicitConfirm: true,
+      roomCode: activeRoomCode || undefined,
+      hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+    });
+  };
 
+  const handleReturnHomeFromTabletop = () => {
+    setSelectedGems([]);
+    setInspectCard(null);
+    setShowChronicle(false);
+    setConfirmRestart(false);
+    setShowMcpDrawer(false);
+    setMcpRoomInfo(null);
+    if (viewMode === 'sandbox') {
+      socket.emit('leave-sandbox');
+    } else if (viewMode === 'tv') {
+      socket.emit('leave-tv');
+    } else if (viewMode === 'agent' || partyRoomCodeRef.current) {
+      socket.emit('leave-party-room');
+    }
+    partyRoomCodeRef.current = '';
+    setPartyRoomCode('');
+    setViewMode('selector');
+  };
+
+  const handleReturnHomeFromVictory = () => {
+    if (gameState?.roomId !== 'victory_demo') {
+      if (viewMode === 'tv') {
+        socket.emit('leave-tv');
+      } else if (viewMode === 'agent') {
+        socket.emit('leave-party-room');
+      } else {
+        socket.emit('leave-sandbox');
+      }
+    }
+    partyRoomCodeRef.current = '';
+    setPartyRoomCode('');
+    setMcpRoomInfo(null);
+    setShowMcpDrawer(false);
+    prevStateRef.current = null;
+    setGameState(null);
+    setViewMode('selector');
+  };
+
+  // VIEW 1: TITLE / SETUP SCREEN
+  if (viewMode === 'selector') {
     return (
-      <main className="mobile-shell">
-        {toastMsg && <div className="steam-toast" role="alert">{toastMsg}</div>}
-        <div className="mobile-top-audio-strip" data-testid="top-audio-bar" aria-label="배경음악 및 효과음 설정">
-          <button
-            type="button"
-            className={`tabletop-audio-pill ${bgmEnabled ? 'is-active' : 'is-off'}`}
-            onClick={handleToggleBgm}
-            data-bgm-toggle="true"
-            aria-pressed={bgmEnabled && bgmPlaying}
-            aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
-          >
-            <Music size={13} />
-            <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
-          </button>
-          <button
-            type="button"
-            className={`tabletop-audio-pill ${!muted ? 'is-active' : 'is-off'}`}
-            onClick={() => setMuted((m) => !m)}
-            data-sfx-toggle="true"
-            aria-pressed={!muted}
-            aria-label={muted ? '효과음 켜기' : '효과음 끄기'}
-          >
-            {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-            <span>{muted ? '효과음 OFF' : '효과음 ON'}</span>
-          </button>
-          <button
-            type="button"
-            className={`tabletop-audio-pill ${showSoundPanel ? 'is-active' : ''}`}
-            onClick={() => {
-              setSoundPanelPlacement('corner');
-              setShowSoundPanel((v) => !v);
-            }}
-            data-sound-settings="true"
-            aria-label="르네상스 음향 테마 및 음량 설정"
-            aria-expanded={showSoundPanel}
-          >
-            <SlidersHorizontal size={13} />
-            <span>{getSoundTheme(soundTheme).name}</span>
-          </button>
-        </div>
-        {showSoundPanel && (
-          <SoundThemePopover
-            soundTheme={soundTheme}
-            onSelectTheme={handleSelectSoundTheme}
-            bgmEnabled={bgmEnabled}
-            onToggleBgm={handleToggleBgm}
-            bgmVolume={bgmVolume}
-            onBgmVolumeChange={handleBgmVolumeChange}
-            muted={muted}
-            onToggleMute={() => setMuted((m) => !m)}
-            volume={soundVolume}
-            onVolumeChange={handleVolumeChange}
-            onClose={() => setShowSoundPanel(false)}
-            placement="corner"
-          />
-        )}
-        <header className="mobile-panel mobile-header-bar">
-          <div className="mobile-header-left">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 700, fontSize: '0.98rem', flexWrap: 'wrap' }}>
-              <span>{joinedMe.name}</span>
-              {activeRoomCode && (
-                <span className="mobile-room-chip numeric" data-testid="mobile-room-code">
-                  {activeRoomCode}
-                </span>
-              )}
-              {joinedMe.autoMode && (
-                <button
-                  type="button"
-                  className="auto-mode-badge is-sm"
-                  data-auto-mode="true"
-                  onClick={() => handleCancelAutoMode()}
-                  title="AUTO 모드 해제"
-                >
-                  <span className="auto-mode-dot" aria-hidden="true" />
-                  <span>AUTO</span>
-                </button>
-              )}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: mobileIsMyTurn ? 'var(--gold-bright)' : 'var(--ink-muted)' }}>
-              {gameState?.status === 'lobby'
-                ? `파티 대기실 · ${players.length}/${maxSeats}명`
-                : gameState?.status === 'finished'
-                  ? '대전 종료'
-                  : joinedMe.autoMode
-                    ? mobileIsMyTurn
-                      ? `AUTO 모드 · ${turnRemainingSec ?? 10}초 후 자동 선택 (터치 시 해제)`
-                      : 'AUTO 모드 활성화 (터치 시 해제)'
-                    : mobileIsMyTurn
-                      ? '당신의 턴입니다'
-                      : `${currentPlayer?.name || ''} 진행 중`}
-            </div>
-          </div>
-          <div className="mobile-header-actions">
-            {activeRoomCode && (
-              <button
-                type="button"
-                className="mobile-qr-btn"
-                data-testid="mobile-qr-btn"
-                onClick={() => setShowPartyQrModal(true)}
-                aria-label="친구 초대 QR 코드 표시"
-              >
-                <QrCode size={16} />
-                <span>QR 초대</span>
-              </button>
-            )}
-            {androidBridge.available && (
-              <button
-                type="button"
-                className={`mobile-cast-icon-btn ${castConnected ? 'is-connected' : ''}`}
-                onClick={handleCastCurrentRoom}
-                aria-label="Chromecast TV 연결"
-                title={castConnected ? 'Chromecast 연결됨' : 'Chromecast 연결'}
-              >
-                <Cast size={16} />
-              </button>
-            )}
-            <div className="prestige-medal is-sm">{joinedMe.points}</div>
-          </div>
-        </header>
-
-        {gameState?.status === 'lobby' && (
-          <section className="mobile-panel mobile-lobby-panel" aria-label="파티 대기실">
-            <div className="party-roster-head">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <Users size={15} color="#e2bd6d" />
-                참가 상인 ({players.length} / {maxSeats}명)
-              </span>
-              <span className="party-roster-count">
-                {remainingSeats > 0
-                  ? `친구 ${remainingSeats}명 추가 초대 가능`
-                  : '최대 정원 (4명)'}
-              </span>
-            </div>
-
-            <div className="party-roster-list">
-              {Array.from({ length: maxSeats }).map((_, idx) => {
-                const p = players[idx];
-                if (!p) {
-                  return (
-                    <div key={`lobby-empty-${idx}`} className="party-seat-row is-empty">
-                      <span className="party-seat-num numeric">{idx + 1}</span>
-                      <span className="party-seat-empty-text">친구 QR 참가 대기 중...</span>
-                    </div>
-                  );
-                }
-                const seatIsHost = p.id === gameState?.hostId;
-                return (
-                  <div key={p.id} className={`party-seat-row ${seatIsHost ? 'is-host' : ''}`}>
-                    <span className="party-seat-num numeric">{idx + 1}</span>
-                    <span className="party-seat-name">{p.name}</span>
-                    <span className="party-seat-tags">
-                      {seatIsHost && <span className="party-seat-badge is-host">방장</span>}
-                      {p.id === playerId && !seatIsHost && <span className="party-seat-badge">나</span>}
-                      {p.isAi && <span className="party-seat-badge is-ai">AI</span>}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {activeRoomCode && (
-              <button
-                type="button"
-                className="btn-gilded-secondary mobile-show-qr-wide"
-                onClick={() => setShowPartyQrModal(true)}
-              >
-                <QrCode size={17} />
-                QR 코드 표시 · 친구 초대 (최대 3명)
-              </button>
-            )}
-
-            {isPartyHost ? (
-              <div className="mobile-host-actions">
-                {remainingSeats > 0 && (
-                  <button
-                    type="button"
-                    className="btn-gilded-secondary"
-                    onClick={handleAddPartyAi}
-                  >
-                    <Sparkles size={15} />
-                    AI 추가
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn-gilded-primary"
-                  data-testid="party-start-btn"
-                  disabled={players.length < 2}
-                  onClick={handleStartPartyGame}
-                >
-                  <Play size={16} />
-                  게임 시작 ({players.length}인)
-                </button>
-              </div>
-            ) : (
-              <p className="mobile-wait-host-note">
-                방장이 게임을 시작하면 모바일 컨트롤러와 TV 보드가 동시에 시작됩니다.
-              </p>
-            )}
-
-            <button
-              type="button"
-              className="btn-gilded-secondary"
-              style={{ fontSize: '0.84rem', padding: '9px 14px' }}
-              onClick={handleLeaveParty}
-            >
-              파티 나가기
-            </button>
-          </section>
-        )}
-
-        {gameState?.status === 'playing' && (
-          <>
-            <div className="setup-mode-tabs" style={{ width: '100%', justifyContent: 'space-between' }}>
-              <button
-                type="button"
-                className={`setup-tab-btn ${mobileTab === 'gems' ? 'is-active' : ''}`}
-                style={{ flex: 1 }}
-                onClick={() => setMobileTab('gems')}
-              >
-                보석 채집
-              </button>
-              <button
-                type="button"
-                className={`setup-tab-btn ${mobileTab === 'cards' ? 'is-active' : ''}`}
-                style={{ flex: 1 }}
-                onClick={() => setMobileTab('cards')}
-              >
-                시장 카드
-              </button>
-              <button
-                type="button"
-                className={`setup-tab-btn ${mobileTab === 'reserved' ? 'is-active' : ''}`}
-                style={{ flex: 1 }}
-                onClick={() => setMobileTab('reserved')}
-              >
-                킵 ({joinedMe.reserved?.length || 0})
-              </button>
-            </div>
-
-            {mobileTab === 'gems' && (
-              <section className="mobile-panel">
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                  {GEM_COLORS.map((color) => {
-                    const picked = selectedGems.filter((c) => c === color).length;
-                    return (
-                      <GemChip
-                        key={color}
-                        color={color}
-                        count={gameState.gems?.[color] || 0}
-                        selectedCount={picked}
-                        interactive={mobileIsMyTurn}
-                        disabled={!mobileIsMyTurn || (gameState.gems?.[color] || 0) === 0}
-                        onClick={() => handleToggleGemPick(color)}
-                      />
-                    );
-                  })}
-                </div>
-                {selectedGems.length > 0 && (
-                  <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
-                    <button
-                      type="button"
-                      className="btn-gilded-primary"
-                      disabled={!canSubmitGemPick}
-                      onClick={handleConfirmGems}
-                    >
-                      보석 가져오기 ({selectedGems.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-gilded-secondary"
-                      onClick={() => setSelectedGems([])}
-                    >
-                      취소
-                    </button>
-                  </div>
-                )}
-              </section>
-            )}
-
-            {mobileTab === 'cards' && (
-              <section className="mobile-panel">
-                {[3, 2, 1].map((tier) => (
-                  <div key={tier} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--gold-primary)', fontWeight: 700 }}>
-                      {tier === 3 ? 'III단계' : tier === 2 ? 'II단계' : 'I단계'}
-                    </div>
-                    <div className="mobile-card-grid">
-                      {(gameState.board?.[tier] || []).map((card) => (
-                        <DevelopmentCard
-                          key={card.id}
-                          card={card}
-                          affordable={canAffordCard(joinedMe, card)}
-                          interactive={mobileIsMyTurn}
-                          onClick={mobileIsMyTurn ? () => setInspectCard({ card, fromReserved: false }) : undefined}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </section>
-            )}
-
-            {mobileTab === 'reserved' && (
-              <section className="mobile-panel">
-                {(joinedMe.reserved?.length || 0) === 0 ? (
-                  <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>보유 중인 킵 카드가 없습니다.</p>
-                ) : (
-                  <div className="mobile-card-grid">
-                    {joinedMe.reserved.map((card) => (
-                      <DevelopmentCard
-                        key={card.id}
-                        card={card}
-                        affordable={canAffordCard(joinedMe, card)}
-                        interactive={mobileIsMyTurn}
-                        onClick={mobileIsMyTurn ? () => setInspectCard({ card, fromReserved: true }) : undefined}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-          </>
-        )}
-
-        {/* Reuse Card Action Modal on Mobile */}
-        {inspectCard && joinedMe && (
-          <CardActionModal
-            card={inspectCard.card}
-            fromReserved={inspectCard.fromReserved}
-            player={joinedMe}
-            canAct={mobileIsMyTurn}
-            onBuy={() => handleBuyCard(inspectCard.card)}
-            onReserve={() => handleReserveCard(inspectCard.card)}
-            onClose={() => setInspectCard(null)}
-          />
-        )}
-
-        {/* Excess Gem Return Modal (>10 tokens) on Mobile */}
-        {mustReturnGems && joinedMe && (
-          <div className="steam-modal-backdrop" role="dialog" aria-modal="true" aria-label="초과 보석 반납">
-            <div className="steam-modal-card">
-              <div className="modal-header-row">
-                <h2 className="modal-title">보석 10개 초과 반납</h2>
-                <span className="numeric" style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>
-                  {selectedReturnTotal} / {excessToReturn}개 선택
-                </span>
-              </div>
-              <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
-                보유 보석은 최대 10개까지입니다. 반납할 보석 {excessToReturn}개를 선택하세요.
-              </p>
-              <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '10px' }}>
-                {ALL_GEM_COLORS.map((color) => {
-                  const held = joinedMe.gems?.[color] || 0;
-                  const picked = returnSelection[color] || 0;
-                  if (held === 0) return null;
-                  return (
-                    <div key={color} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
-                      <GemChip
-                        color={color}
-                        count={held - picked}
-                        selectedCount={picked}
-                        interactive
-                        onClick={() => adjustReturnColor(color, 1)}
-                      />
-                      {picked > 0 && (
-                        <button
-                          type="button"
-                          className="floating-cancel-btn"
-                          style={{ padding: '2px 8px', fontSize: '0.72rem' }}
-                          onClick={() => adjustReturnColor(color, -1)}
-                        >
-                          -1
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <button
-                type="button"
-                className="btn-gilded-primary"
-                disabled={selectedReturnTotal !== excessToReturn}
-                onClick={handleSubmitGemReturn}
-              >
-                <Check size={18} /> 선택한 보석 반납하기
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Party Invite QR & Chromecast Modal */}
-        {showPartyQrModal && activeRoomCode && (
-          <PartyQrModal
-            roomCode={activeRoomCode}
-            joinUrl={partyJoinUrl}
-            tvUrl={castTvUrl}
-            players={players}
-            hostId={gameState?.hostId}
-            myId={playerId}
-            gameStatus={gameState?.status || 'lobby'}
-            maxPlayers={maxSeats}
-            hasAndroidBridge={androidBridge.available}
-            castConnected={castConnected}
-            onCastToTv={handleCastCurrentRoom}
-            onAddAi={handleAddPartyAi}
-            onStartGame={handleStartPartyGame}
-            onClose={() => setShowPartyQrModal(false)}
-          />
-        )}
-
-        {/* Mobile Victory Ceremony Overlay */}
-        {gameState?.status === 'finished' && (
-          <VictoryModal
-            key={`mob-${gameState.roomId || 'match'}-${gameState.winner?.id || 'win'}-${gameState.turnSequence || 0}`}
-            winner={gameState.winner}
-            winners={gameState.winners || []}
-            players={players}
-            myId={playerId}
-            muted={muted}
-            lastSavedMatchId={gameState.lastSavedMatchId}
-            onOpenReplay={(mid) => handleOpenReplayArchive(mid)}
-            onRestart={
-              canControlActiveRoom
-                ? () => {
-                    pendingExplicitResetRef.current = true;
-                    autoCancelSentRef.current = false;
-                    socket.emit('restart-game', {
-                      trigger: 'end-of-game',
-                      explicitConfirm: true,
-                      roomCode: activeRoomCode || undefined,
-                      hostToken: getStoredHostToken(activeRoomCode) || undefined,
-                    });
-                  }
-                : undefined
-            }
-            onReturnHome={handleLeaveParty}
-          />
-        )}
-
-        {showReplayModal && (
-          <ReplayModal
-            apiOrigin={SERVER_ORIGIN}
-            initialMatchId={replayInitialMatchId}
-            onClose={() => setShowReplayModal(false)}
-          />
-        )}
-      </main>
-    );
-  }
-
-  // =========================================================================
-  // VIEW 4: FULL-BLEED DIRECT-PLAY STEAM SPLENDOR TABLETOP (sandbox / tv)
-  // =========================================================================
-  if (!gameState) {
-    return (
-      <main className="setup-stage">
-        <SplendorEmblem />
-        <p style={{ color: 'var(--ink-secondary)' }}>르네상스 보석 테이블을 준비하는 중...</p>
-      </main>
-    );
-  }
-
-  const canInspectTabletop = viewMode === 'sandbox' || viewMode === 'agent';
-  const interactiveBoard =
-    (viewMode === 'sandbox' && sandboxMode === 'pve' && isHumanTurn) ||
-    (viewMode === 'agent' && isHumanTurn);
-  const dockGemTotal = dockMerchant
-    ? Object.values(dockMerchant.gems || {}).reduce((a, b) => a + b, 0)
-    : 0;
-  const dockIsCurrent = dockMerchant && currentPlayer?.id === dockMerchant.id;
-
-  return (
-    <div
-      className={`steam-tabletop ${isCastReceiver ? 'is-cast-receiver' : ''}`}
-      data-cast-receiver={isCastReceiver ? 'true' : 'false'}
-    >
-      <VelvetAmbience />
-      <TabletopEffectsLayer
-        flyingChips={flyingChips}
-        flyingCards={flyingCards}
-        sparkles={sparkles}
-        scorePops={scorePops}
-        banner={fxBanner}
-        turnTransition={turnTransition}
+      <SetupView
+        toastMsg={toastMsg}
+        audio={audio}
+        setupTab={setupTab}
+        setSetupTab={setSetupTab}
+        setupCount={setupCount}
+        setSetupCount={setSetupCount}
+        playerName={playerName}
+        setPlayerName={setPlayerName}
+        joinRoomInput={joinRoomInput}
+        setJoinRoomInput={setJoinRoomInput}
+        agentSeats={agentSeats}
+        agentTimeoutMs={agentTimeoutMs}
+        setAgentTimeoutMs={setAgentTimeoutMs}
+        onUpdateAgentSeat={handleUpdateAgentSeat}
+        onAddAgentSeat={handleAddAgentSeat}
+        onRemoveAgentSeat={handleRemoveAgentSeat}
+        onCreateAgentRoom={handleCreateAgentRoom}
+        onCreatePartyRoom={handleCreatePartyRoom}
+        onJoinPartyRoom={handleJoinPartyRoom}
+        onOpenTvForRoom={handleOpenTvForRoom}
+        onLaunchSandboxGame={launchSandboxGame}
+        onOpenReplayArchive={handleOpenReplayArchive}
+        showReplayModal={showReplayModal}
+        replayInitialMatchId={replayInitialMatchId}
+        onCloseReplayModal={() => setShowReplayModal(false)}
+        serverOrigin={SERVER_ORIGIN}
       />
+    );
+  }
 
-      {/* Live Omniscient AI Broadcast Commentary Ribbon (only renders when commentary exists) */}
-      <CommentaryTicker commentary={gameState.commentary || []} />
+  // VIEW 2: TV / CHROMECAST LOBBY
+  if (viewMode === 'tv' && (!gameState || gameState.status === 'lobby')) {
+    return (
+      <TvLobbyView
+        toastMsg={toastMsg}
+        audio={audio}
+        isCastReceiver={isCastReceiver}
+        activeRoomCode={activeRoomCode}
+        partyJoinUrl={partyJoinUrl}
+        gameState={gameState}
+        players={players}
+        playerId={playerId}
+        onStartPartyGame={handleStartPartyGame}
+        onLeaveTvToSelector={handleLeaveTvToSelector}
+      />
+    );
+  }
 
-      {/* Agent Room Lobby Floating Control Strip (before host clicks Start) */}
-      {viewMode === 'agent' && gameState.status === 'lobby' && (
-        <div className="agent-lobby-strip" data-testid="agent-lobby-strip">
-          <span>
-            <Bot size={14} aria-hidden="true" /> MCP 방 <strong className="numeric">{activeRoomCode}</strong> 대기 중
-          </span>
-          <button
-            type="button"
-            className="mcp-copy-btn is-sm"
-            onClick={handleOpenMcpDrawer}
-          >
-            연결 토큰 보기
-          </button>
-          <button
-            type="button"
-            className="floating-confirm-btn"
-            style={{ padding: '5px 12px', fontSize: '0.8rem' }}
-            onClick={handleStartPartyGame}
-          >
-            <Play size={13} aria-hidden="true" /> 대전 시작
-          </button>
-        </div>
-      )}
+  // VIEW 3: MOBILE HANDHELD CONTROLLER
+  if (viewMode === 'player') {
+    return (
+      <MobileControllerView
+        toastMsg={toastMsg}
+        audio={audio}
+        gameState={gameState}
+        players={players}
+        currentPlayer={currentPlayer}
+        playerId={playerId}
+        playerName={playerName}
+        setPlayerName={setPlayerName}
+        partyRoomCode={partyRoomCode}
+        activeRoomCode={activeRoomCode}
+        joinRoomInput={joinRoomInput}
+        setJoinRoomInput={setJoinRoomInput}
+        mobileTab={mobileTab}
+        setMobileTab={setMobileTab}
+        selectedGems={selectedGems}
+        setSelectedGems={setSelectedGems}
+        canSubmitGemPick={canSubmitGemPick}
+        inspectCard={inspectCard}
+        setInspectCard={setInspectCard}
+        mustReturnGems={mustReturnGems}
+        returnSelection={returnSelection}
+        selectedReturnTotal={selectedReturnTotal}
+        excessToReturn={excessToReturn}
+        turnRemainingSec={turnRemainingSec}
+        showPartyQrModal={showPartyQrModal}
+        setShowPartyQrModal={setShowPartyQrModal}
+        partyJoinUrl={partyJoinUrl}
+        castTvUrl={castTvUrl}
+        hasAndroidBridge={androidBridge.available}
+        castConnected={castConnected}
+        canControlActiveRoom={canControlActiveRoom}
+        showReplayModal={showReplayModal}
+        replayInitialMatchId={replayInitialMatchId}
+        serverOrigin={SERVER_ORIGIN}
+        onCreatePartyRoom={handleCreatePartyRoom}
+        onJoinPartyRoom={handleJoinPartyRoom}
+        onAddPartyAi={handleAddPartyAi}
+        onStartPartyGame={handleStartPartyGame}
+        onCastCurrentRoom={handleCastCurrentRoom}
+        onLeaveParty={handleLeaveParty}
+        onCancelAutoMode={handleCancelAutoMode}
+        onToggleGemPick={handleToggleGemPick}
+        onConfirmGems={handleConfirmGems}
+        onBuyCard={handleBuyCard}
+        onReserveCard={handleReserveCard}
+        onAdjustReturnColor={adjustReturnColor}
+        onSubmitGemReturn={handleSubmitGemReturn}
+        onRestartEndOfGame={handleEndOfGameRestart}
+        onOpenReplayArchive={handleOpenReplayArchive}
+        onCloseReplayModal={() => setShowReplayModal(false)}
+      />
+    );
+  }
 
-      {/* TOP IN-GAME AUDIO & ROOM STATUS BAR (always accessible during gameplay) */}
-      {!isCastReceiver ? (
-        <header className="tabletop-top-bar" aria-label="게임 상단 음향 메뉴" data-testid="top-audio-bar">
-          <div className="tabletop-top-bar-left">
-            {viewMode === 'tv' && activeRoomCode && (
-              <div className="tv-room-code-badge is-inline" data-testid="tv-room-code-badge">
-                <span>방 {activeRoomCode}</span>
-              </div>
-            )}
-          </div>
-          <div className="tabletop-top-audio-group">
-            <button
-              type="button"
-              className={`tabletop-audio-pill ${bgmEnabled ? 'is-active' : 'is-off'}`}
-              onClick={handleToggleBgm}
-              data-bgm-toggle="true"
-              aria-pressed={bgmEnabled && bgmPlaying}
-              aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
-              title={
-                bgmEnabled
-                  ? bgmPlaying
-                    ? '배경음악 끄기 (B)'
-                    : '클릭하여 배경음악 재생 시작 (B)'
-                  : '배경음악 켜기 (B)'
-              }
-            >
-              <Music size={14} aria-hidden="true" />
-              <span>{bgmEnabled ? (bgmPlaying ? 'BGM ON' : 'BGM 재생') : 'BGM OFF'}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`tabletop-audio-pill ${!muted ? 'is-active' : 'is-off'}`}
-              onClick={() => setMuted((m) => !m)}
-              data-sfx-toggle="true"
-              aria-pressed={!muted}
-              aria-label={muted ? '효과음 켜기' : '효과음 끄기'}
-              title={muted ? '효과음 켜기 (M)' : '효과음 끄기 (M)'}
-            >
-              {muted ? <VolumeX size={14} aria-hidden="true" /> : <Volume2 size={14} aria-hidden="true" />}
-              <span>{muted ? '효과음 OFF' : '효과음 ON'}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`tabletop-audio-pill ${showSoundPanel ? 'is-active' : ''}`}
-              onClick={() => {
-                setSoundPanelPlacement('corner');
-                setShowSoundPanel((v) => !v);
-                setShowChronicle(false);
-              }}
-              data-sound-settings="true"
-              aria-label="르네상스 음향 테마 및 음량 설정"
-              aria-expanded={showSoundPanel}
-              title={`음향 테마 · 음량 설정 (${getSoundTheme(soundTheme).name})`}
-            >
-              <SlidersHorizontal size={13} aria-hidden="true" />
-              <span>{getSoundTheme(soundTheme).name}</span>
-            </button>
-          </div>
-        </header>
-      ) : (
-        viewMode === 'tv' &&
-        activeRoomCode && (
-          <div className="tv-room-code-badge" data-testid="tv-room-code-badge">
-            <Cast size={13} aria-hidden="true" />
-            <span>방 {activeRoomCode}</span>
-          </div>
-        )
-      )}
-
-      {isHumanActiveClock && isTurnUrgent && (
-        <TurnCountdownSlamOverlay
-          secondsLeft={turnRemainingSec}
-          lifted={selectedGems.length > 0}
-          autoMode={Boolean(humanPlayer?.autoMode)}
-        />
-      )}
-
-      {toastMsg && <div className="steam-toast" role="alert">{toastMsg}</div>}
-
-      {/* MAIN VELVET PLAYMAT: Left Opponents | Center 3x5 Market | Right Poker Chips | Far-Right Nobles */}
-      <main className="steam-playmat" aria-label="스플렌더 게임 테이블">
-        {/* 1. LEFT EDGE: OPPONENT PORTRAIT PLAQUES */}
-        <aside className="steam-opponents-col" aria-label="상대 상인 현황">
-          {leftOpponents.map((opp, idx) => {
-            const oppIsActive = gameState.status === 'playing' && currentPlayer?.id === opp.id;
-            return (
-              <OpponentPortraitPlaque
-                key={opp.id}
-                player={opp}
-                index={idx + 1}
-                isActive={oppIsActive}
-                isInspected={inspectedPlayerId === opp.id}
-                actionWhisper={playerWhispers[opp.id] || null}
-                scorePulse={scorePulseIds.includes(opp.id)}
-                turnRemainingSec={oppIsActive ? turnRemainingSec : null}
-                turnProgress={oppIsActive ? turnProgress : 1}
-                isTurnUrgent={oppIsActive && isTurnUrgent}
-                onClick={
-                  sandboxMode === 'spec' || viewMode === 'tv'
-                    ? () => setInspectedPlayerId(opp.id)
-                    : undefined
-                }
-              />
-            );
-          })}
-        </aside>
-
-        {/* 2. CENTER: 3x5 DEVELOPMENT CARD MARKET ON OPEN VELVET */}
-        <section className="steam-market-zone" aria-label="개발 카드 시장">
-          {[3, 2, 1].map((tier) => (
-            <div key={tier} className="steam-tier-row" data-tier={tier}>
-              <SteamDeckStack3D
-                tier={tier}
-                count={gameState.deckCounts?.[tier] ?? 0}
-                interactive={interactiveBoard}
-                disabled={!interactiveBoard || (humanPlayer?.reserved?.length || 0) >= 3}
-                onClick={() => handleReserveCard(null, tier)}
-              />
-              {(gameState.board?.[tier] || []).map((card) => {
-                const isFocused = Object.values(gameState.focusMap || {}).includes(card.id);
-                const affordable = interactiveBoard && canAffordCard(humanPlayer, card);
-                const isNew = newlyDealtIds.includes(card.id);
-                return (
-                  <DevelopmentCard
-                    key={card.id}
-                    card={card}
-                    affordable={affordable}
-                    isFocused={isFocused}
-                    isNew={isNew}
-                    interactive={canInspectTabletop}
-                    onClick={
-                      canInspectTabletop
-                        ? () => handleInspectCard(card, false)
-                        : undefined
-                    }
-                  />
-                );
-              })}
-            </div>
-          ))}
-        </section>
-
-        {/* 3. RIGHT-CENTER: VERTICAL 3D STACKED POKER CHIP COLUMN (Steam Order) */}
-        <section className="steam-chip-bank-col" aria-label="보석 은행 토큰">
-          {STEAM_TOKEN_ORDER.map((color) => {
-            const count = gameState.gems?.[color] || 0;
-            const picked = selectedGems.filter((c) => c === color).length;
-            return (
-              <PokerChipStack3D
-                key={color}
-                color={color}
-                count={count}
-                selectedCount={picked}
-                interactive={interactiveBoard}
-                disabled={!interactiveBoard}
-                onClick={() => handleToggleGemPick(color)}
-              />
-            );
-          })}
-        </section>
-
-        {/* 4. FAR-RIGHT: VERTICAL SQUARE NOBLE TILES */}
-        <aside className="steam-nobles-col" aria-label="귀족 타일">
-          {(gameState.nobles || []).map((noble, idx) => (
-            <NobleTile key={noble.id} noble={noble} index={idx} />
-          ))}
-        </aside>
-      </main>
-
-      {/* FLOATING GEM SELECTION CONFIRM BAR (only visible when picking chips) */}
-      {interactiveBoard && selectedGems.length > 0 && (
-        <div className="floating-gem-bar" role="region" aria-label="선택한 보석 확정">
-          <div className="floating-gem-picks">
-            {selectedGems.map((color, idx) => (
-              <button
-                key={`${color}-${idx}`}
-                type="button"
-                className={`picked-chip-pill cost-${color}`}
-                onClick={() => removePickedGemAt(idx)}
-                title="클릭하여 선택 해제"
-              >
-                <FacetedGemSvg color={color} size={15} />
-                <span>{GEM_META[color]?.short}</span>
-                <X size={12} />
-              </button>
-            ))}
-          </div>
-
-          <span className="floating-gem-hint">
-            {selectedGems.length === 2 && selectedGems[0] === selectedGems[1]
-              ? '같은 색 2개 채집'
-              : `서로 다른 색 ${selectedGems.length}/${requiredDistinctGems}`}
-          </span>
-
-          <button
-            type="button"
-            className="floating-confirm-btn"
-            disabled={!canSubmitGemPick}
-            onClick={handleConfirmGems}
-            data-confirm-gems="true"
-          >
-            보석 가져오기
-          </button>
-
-          <button
-            type="button"
-            className="floating-cancel-btn"
-            onClick={() => setSelectedGems([])}
-          >
-            취소
-          </button>
-        </div>
-      )}
-
-      {/* CHRONICLE LOG POPOVER (cleanly toggled from bottom dock) */}
-      {showChronicle && (
-        <aside className="chronicle-popover" aria-label="길드 기록">
-          <div className="chronicle-header">
-            <span>길드 연대기</span>
-            <button
-              type="button"
-              className="dock-icon-btn"
-              style={{ width: 28, height: 28 }}
-              onClick={() => setShowChronicle(false)}
-              aria-label="길드 기록 닫기"
-            >
-              <X size={15} />
-            </button>
-          </div>
-          <div className="chronicle-list">
-            {(gameState.logs || []).length === 0 ? (
-              <div className="chronicle-item">아직 기록이 없습니다.</div>
-            ) : (
-              gameState.logs.map((entry, idx) => {
-                const key = typeof entry === 'object' && entry?.id ? entry.id : idx;
-                const time = typeof entry === 'object' ? entry?.time : null;
-                const text = typeof entry === 'string' ? entry : entry?.text || '';
-                return (
-                  <div key={key} className="chronicle-item">
-                    {time && (
-                      <span style={{ color: 'var(--ink-muted)', marginRight: '6px', fontSize: '0.72rem' }}>
-                        [{time}]
-                      </span>
-                    )}
-                    <span>{text}</span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </aside>
-      )}
-
-      {/* SOUND THEME POPOVER (toggled from top bar or bottom dock) */}
-      {showSoundPanel && (
-        <SoundThemePopover
-          soundTheme={soundTheme}
-          onSelectTheme={handleSelectSoundTheme}
-          bgmEnabled={bgmEnabled}
-          onToggleBgm={handleToggleBgm}
-          bgmVolume={bgmVolume}
-          onBgmVolumeChange={handleBgmVolumeChange}
-          muted={muted}
-          onToggleMute={() => setMuted((m) => !m)}
-          volume={soundVolume}
-          onVolumeChange={handleVolumeChange}
-          onClose={() => setShowSoundPanel(false)}
-          placement={soundPanelPlacement}
-        />
-      )}
-
-      {/* BOTTOM HORIZONTAL MERCHANT DOCK */}
-      <footer
-        className={`steam-bottom-dock ${dockIsCurrent && gameState.status === 'playing' ? 'is-my-turn' : ''} ${dockIsCurrent && isTurnUrgent ? 'is-urgent' : ''} ${dockMerchant?.autoMode && !dockMerchant?.isAi ? 'is-auto-mode' : ''}`}
-        aria-label="내 상인 트레이"
-        data-dock-merchant={dockMerchant?.id || ''}
-        data-dock-auto={dockMerchant?.autoMode && !dockMerchant?.isAi ? 'true' : 'false'}
-      >
-        <TurnGlowBorder
-          active={Boolean(dockIsCurrent && gameState.status === 'playing')}
-          rx={10}
-          inset={3}
-          urgent={Boolean(dockIsCurrent && isTurnUrgent)}
-        />
-
-        {/* Dock Left: Merchant Portrait & Prestige Medal */}
-        {dockMerchant ? (
-          <div className="dock-merchant-identity">
-            {((viewMode === 'sandbox' && sandboxMode === 'pve') || viewMode === 'agent') &&
-              gameState.status === 'playing' &&
-              dockIsCurrent &&
-              !dockMerchant.isAi &&
-              dockMerchant.seatType !== 'mcp-agent' && (
-                <PortraitTurnBanner
-                  key={`your-turn-${gameState.turnSequence ?? 0}`}
-                  turnSequence={gameState.turnSequence}
-                  urgent={Boolean(isTurnUrgent)}
-                />
-              )}
-            <div className="dock-avatar-wrap">
-              <div className="dock-avatar-frame">
-                <img
-                  src={getPlayerPortrait(dockMerchant, 0)}
-                  alt={dockMerchant.name}
-                  className="dock-avatar-img"
-                />
-              </div>
-              {!dockMerchant.isAi && dockMerchant.autoMode && (
-                <button
-                  type="button"
-                  className="auto-mode-badge is-dock-crest"
-                  data-auto-mode="true"
-                  onClick={
-                    dockMerchant.id === humanPlayer?.id
-                      ? () => handleCancelAutoMode()
-                      : undefined
-                  }
-                  disabled={dockMerchant.id !== humanPlayer?.id}
-                  title="AUTO 모드 활성화 (10초 후 자동 선택 · 클릭하거나 보석/카드 선택 시 해제)"
-                  aria-label="AUTO 모드 활성화 중, 클릭하여 자동 모드 해제"
-                >
-                  <span className="auto-mode-dot" aria-hidden="true" />
-                  <span>AUTO</span>
-                </button>
-              )}
-            </div>
-
-            <div className="dock-merchant-info">
-              <div className="dock-name-row">
-                <span className="dock-merchant-name">
-                  {dockMerchant.name.replace(' (AI)', '')}
-                </span>
-                <div
-                  className={`prestige-medal is-sm ${scorePulseIds.includes(dockMerchant.id) ? 'is-score-pop' : ''}`}
-                  aria-label={`현재 승점 ${dockMerchant.points}점`}
-                >
-                  {dockMerchant.points}
-                </div>
-                {dockIsCurrent && gameState.status === 'playing' && turnRemainingSec !== null && (
-                  <span
-                    key={isTurnUrgent ? `dock-sec-${turnRemainingSec}` : 'dock-sec'}
-                    className={`turn-timer-pill numeric ${isTurnUrgent ? 'is-urgent' : ''}`}
-                    data-turn-timer="dock"
-                    title={
-                      dockMerchant.autoMode && !dockMerchant.isAi
-                        ? 'AUTO 모드: 10초 후 자동 선택 (터치 시 해제)'
-                        : '턴 제한 시간 30초 (초과 시 AUTO 모드 전환)'
-                    }
-                  >
-                    {turnRemainingSec}s
-                  </span>
-                )}
-              </div>
-              <span className={`dock-turn-status ${interactiveBoard ? 'is-turn' : ''} ${!dockMerchant.isAi && dockMerchant.autoMode ? 'is-auto' : ''}`}>
-                {gameState.status === 'finished'
-                  ? '대전 종료'
-                  : !dockMerchant.isAi && dockMerchant.autoMode
-                    ? interactiveBoard
-                      ? `AUTO 모드 · ${turnRemainingSec ?? 10}초 후 자동 선택 (터치 시 해제)`
-                      : mustReturnGems
-                        ? 'AUTO 모드 · 초과 보석 반납 대기'
-                        : `AUTO 대기 중 · ${currentPlayer?.name?.replace(' (AI)', '') || '상대'} 차례`
-                    : interactiveBoard
-                      ? isTurnUrgent
-                        ? `${turnRemainingSec}초 후 자동 선택!`
-                        : '당신의 턴 · 보석·카드 선택'
-                      : sandboxMode === 'spec'
-                        ? `AI 관전 중 · ${currentPlayer?.name?.replace(' (AI)', '') || ''} 차례`
-                        : dockIsCurrent
-                          ? mustReturnGems
-                            ? '초과 보석 반납 필요'
-                            : '진행 중'
-                          : `${currentPlayer?.name?.replace(' (AI)', '') || '상대'} 차례`}
-              </span>
-              {dockIsCurrent && gameState.status === 'playing' && turnRemainingSec !== null && (
-                <div className={`turn-timer-track is-dock ${isTurnUrgent ? 'is-urgent' : ''}`} aria-hidden="true">
-                  <div
-                    className="turn-timer-fill"
-                    style={{ width: `${Math.max(0, Math.min(100, turnProgress * 100))}%` }}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div />
-        )}
-
-        {/* Dock Center: 5 Bonus Card Stacks + Held Chips + Gold Joker */}
-        {dockMerchant ? (
-          <div className="dock-economy-board">
-            {GEM_COLORS.map((color) => {
-              const disc = dockMerchant.discounts?.[color] || 0;
-              const chip = dockMerchant.gems?.[color] || 0;
-              return (
-                <div
-                  key={color}
-                  className="dock-color-slot"
-                  data-dock-color={color}
-                  title={`${GEM_META[color].label} · 영구 보너스 ${disc}, 보유 보석 ${chip}`}
-                >
-                  <div className={`dock-bonus-card cost-${color} ${disc === 0 ? 'is-zero' : ''} numeric`}>
-                    {disc}
-                  </div>
-                  <div className="dock-chip-pill">
-                    <span className={`dock-chip-circle cost-${color} ${chip === 0 ? 'is-zero' : ''} numeric`}>
-                      {chip}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-
-            <div
-              className="dock-gold-slot"
-              data-dock-gold="true"
-              title={`황금 조커 토큰 ${dockMerchant.gems?.gold || 0}개`}
-            >
-              <span className="dock-gold-label">황금</span>
-              <span
-                className={`dock-chip-circle cost-gold ${(dockMerchant.gems?.gold || 0) === 0 ? 'is-zero' : ''} numeric`}
-              >
-                {dockMerchant.gems?.gold || 0}
-              </span>
-              <span className={`dock-cap-readout numeric ${dockGemTotal > 10 ? 'is-over' : ''}`}>
-                보석 {dockGemTotal}/10
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div />
-        )}
-
-        {/* Dock Right-Center: 3 Reserved Card Mini-Slots */}
-        <div className="dock-reserved-tray" data-dock-reserved="true" aria-label="킵한 카드 슬롯">
-          {[0, 1, 2].map((slotIdx) => {
-            const rCard = dockMerchant?.reserved?.[slotIdx];
-            if (!rCard) {
-              return (
-                <div key={slotIdx} className="dock-reserved-empty" aria-label={`빈 킵 슬롯 ${slotIdx + 1}`}>
-                  <Bookmark size={14} />
-                  <span>킵 {slotIdx + 1}</span>
-                </div>
-              );
-            }
-            const canBuyRes =
-              interactiveBoard &&
-              dockMerchant?.id === humanPlayer?.id &&
-              canAffordCard(humanPlayer, rCard);
-            return (
-              <DevelopmentCard
-                key={rCard.id + slotIdx}
-                card={rCard}
-                compact
-                affordable={canBuyRes}
-                interactive={canInspectTabletop && rCard.id !== 'secret'}
-                onClick={
-                  canInspectTabletop && rCard.id !== 'secret'
-                    ? () => handleInspectCard(rCard, true)
-                    : undefined
-                }
-              />
-            );
-          })}
-        </div>
-
-        {/* Dock Far-Right: Compact Tabletop Utility Controls */}
-        <div className="dock-utils">
-          <button
-            type="button"
-            className={`dock-icon-btn ${bgmEnabled ? 'is-active' : 'is-bgm-off'}`}
-            onClick={handleToggleBgm}
-            data-bgm-toggle="true"
-            aria-pressed={bgmEnabled && bgmPlaying}
-            title={
-              bgmEnabled
-                ? bgmPlaying
-                  ? '배경음악 끄기 (B)'
-                  : '클릭하여 배경음악 재생 시작 (B)'
-                : '배경음악 켜기 (B)'
-            }
-            aria-label={bgmEnabled && bgmPlaying ? '배경음악 끄기' : '배경음악 켜기'}
-          >
-            <Music size={18} />
-          </button>
-
-          <button
-            type="button"
-            className={`dock-icon-btn ${muted ? '' : 'is-active'}`}
-            onClick={() => setMuted((m) => !m)}
-            data-sfx-toggle="true"
-            aria-pressed={!muted}
-            title={muted ? '효과음 켜기 (M)' : '효과음 끄기 (M)'}
-            aria-label={muted ? '효과음 켜기' : '효과음 끄기'}
-          >
-            {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-          </button>
-
-          <button
-            type="button"
-            className={`dock-icon-btn ${showSoundPanel ? 'is-active' : ''}`}
-            onClick={() => {
-              setSoundPanelPlacement('dock');
-              setShowSoundPanel((v) => !v);
-              setShowChronicle(false);
-            }}
-            data-sound-settings="true"
-            title={`음향 설정 · 테마 (${getSoundTheme(soundTheme).name})`}
-            aria-label="르네상스 음향 테마 및 음량 설정"
-            aria-expanded={showSoundPanel}
-          >
-            <SlidersHorizontal size={17} />
-          </button>
-
-          <button
-            type="button"
-            className={`dock-icon-btn ${showChronicle ? 'is-active' : ''}`}
-            onClick={() => {
-              setShowChronicle((v) => !v);
-              setShowSoundPanel(false);
-            }}
-            title="길드 연대기 (기록)"
-            aria-label="길드 기록 열기"
-          >
-            <ScrollText size={18} />
-          </button>
-
-          {(viewMode === 'agent' || mcpRoomInfo) && (
-            <button
-              type="button"
-              className={`dock-icon-btn ${showMcpDrawer ? 'is-active' : ''}`}
-              onClick={handleOpenMcpDrawer}
-              data-testid="dock-mcp-btn"
-              title="MCP AI 에이전트 · 중계 연결 토큰"
-              aria-label="MCP 연결 정보 열기"
-            >
-              <Bot size={18} />
-            </button>
-          )}
-
-          {!isCastReceiver && (
-            <>
-              {canControlActiveRoom &&
-                (confirmRestart ? (
-                  <div className="dock-confirm-inline">
-                    <span>재시작?</span>
-                    <button
-                      type="button"
-                      className="dock-confirm-yes"
-                      onClick={() => {
-                        clearPendingAction();
-                        pendingExplicitResetRef.current = true;
-                        autoCancelSentRef.current = false;
-                        setConfirmRestart(false);
-                        setSelectedGems([]);
-                        setReturnSelection({ ...EMPTY_RETURN_SELECTION });
-                        setInspectCard(null);
-                        socket.emit('restart-game', {
-                          trigger: 'explicit-user-restart',
-                          explicitConfirm: true,
-                          roomCode: activeRoomCode || undefined,
-                          hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
-                        });
-                      }}
-                    >
-                      확인
-                    </button>
-                    <button
-                      type="button"
-                      className="dock-confirm-no"
-                      onClick={() => setConfirmRestart(false)}
-                    >
-                      취소
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="dock-icon-btn"
-                    onClick={() => setConfirmRestart(true)}
-                    title="새 게임 다시 시작"
-                    aria-label="새 게임 다시 시작"
-                  >
-                    <RotateCcw size={18} />
-                  </button>
-                ))}
-
-              <button
-                type="button"
-                className="dock-icon-btn"
-                onClick={() => {
-                  setSelectedGems([]);
-                  setInspectCard(null);
-                  setShowChronicle(false);
-                  setConfirmRestart(false);
-                  setShowMcpDrawer(false);
-                  setMcpRoomInfo(null);
-                  if (viewMode === 'sandbox') {
-                    socket.emit('leave-sandbox');
-                  } else if (viewMode === 'tv') {
-                    socket.emit('leave-tv');
-                  } else if (viewMode === 'agent' || partyRoomCodeRef.current) {
-                    socket.emit('leave-party-room');
-                  }
-                  partyRoomCodeRef.current = '';
-                  setPartyRoomCode('');
-                  setViewMode('selector');
-                }}
-                title="설정 화면으로 돌아가기"
-                aria-label="설정 화면으로 돌아가기"
-              >
-                <Home size={18} />
-              </button>
-            </>
-          )}
-        </div>
-      </footer>
-
-      {/* CARD DETAIL / ACTION MODAL */}
-      {inspectCard && (
-        <CardActionModal
-          card={inspectCard.card}
-          fromReserved={inspectCard.fromReserved}
-          player={humanPlayer || dockMerchant}
-          canAct={interactiveBoard}
-          onBuy={() => handleBuyCard(inspectCard.card)}
-          onReserve={() => handleReserveCard(inspectCard.card)}
-          onClose={() => setInspectCard(null)}
-        />
-      )}
-
-      {/* EXCESS GEM RETURN MODAL (>10 TOKENS) */}
-      {mustReturnGems && humanPlayer && (
-        <div className="steam-modal-backdrop" role="dialog" aria-modal="true" aria-label="초과 보석 반납">
-          <div className="steam-modal-card">
-            <div className="modal-header-row">
-              <h2 className="modal-title">보석 10개 초과 반납</h2>
-              <span className="numeric" style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>
-                {selectedReturnTotal} / {excessToReturn}개 선택
-              </span>
-            </div>
-            <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
-              보유 보석은 최대 10개까지입니다. 반납할 보석 {excessToReturn}개를 선택하세요.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '10px' }}>
-              {ALL_GEM_COLORS.map((color) => {
-                const held = humanPlayer.gems?.[color] || 0;
-                const picked = returnSelection[color] || 0;
-                if (held === 0) return null;
-                return (
-                  <div key={color} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
-                    <GemChip
-                      color={color}
-                      count={held - picked}
-                      selectedCount={picked}
-                      interactive
-                      onClick={() => adjustReturnColor(color, 1)}
-                    />
-                    {picked > 0 && (
-                      <button
-                        type="button"
-                        className="floating-cancel-btn"
-                        style={{ padding: '2px 8px', fontSize: '0.72rem' }}
-                        onClick={() => adjustReturnColor(color, -1)}
-                      >
-                        -1
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="btn-gilded-primary"
-              disabled={selectedReturnTotal !== excessToReturn}
-              onClick={handleSubmitGemReturn}
-            >
-              <Check size={18} /> 선택한 보석 반납하기
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ELABORATE VICTORY CEREMONY OVERLAY */}
-      {gameState.status === 'finished' && (
-        <VictoryModal
-          key={`${gameState.roomId || 'match'}-${gameState.winner?.id || 'win'}-${gameState.turnSequence || 0}`}
-          winner={gameState.winner}
-          winners={gameState.winners || []}
-          players={players}
-          myId={playerId}
-          muted={muted}
-          lastSavedMatchId={gameState.lastSavedMatchId}
-          onOpenReplay={(mid) => handleOpenReplayArchive(mid)}
-          onRestart={
-            canControlActiveRoom
-              ? () => {
-                  if (gameState.roomId === 'victory_demo') {
-                    launchSandboxGame('pve', 3);
-                    return;
-                  }
-                  pendingExplicitResetRef.current = true;
-                  autoCancelSentRef.current = false;
-                  socket.emit('restart-game', {
-                    trigger: 'end-of-game',
-                    explicitConfirm: true,
-                    roomCode: activeRoomCode || undefined,
-                    hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
-                  });
-                }
-              : undefined
-          }
-          onReturnHome={() => {
-            if (gameState.roomId !== 'victory_demo') {
-              if (viewMode === 'tv') {
-                socket.emit('leave-tv');
-              } else if (viewMode === 'agent') {
-                socket.emit('leave-party-room');
-              } else {
-                socket.emit('leave-sandbox');
-              }
-            }
-            partyRoomCodeRef.current = '';
-            setPartyRoomCode('');
-            setMcpRoomInfo(null);
-            setShowMcpDrawer(false);
-            prevStateRef.current = null;
-            setGameState(null);
-            setViewMode('selector');
-          }}
-        />
-      )}
-
-      {/* MCP AI AGENT & COMMENTATOR CONNECTION DRAWER */}
-      {showMcpDrawer && mcpRoomInfo && (
-        <McpConnectDrawer
-          mcpInfo={mcpRoomInfo}
-          players={players}
-          shareOrigin={shareOrigin}
-          gameStatus={gameState.status}
-          onStartMatch={handleStartPartyGame}
-          onClose={() => setShowMcpDrawer(false)}
-        />
-      )}
-
-      {/* MATCH REPLAY & STRATEGIC ANALYSIS MODAL */}
-      {showReplayModal && (
-        <ReplayModal
-          apiOrigin={SERVER_ORIGIN}
-          initialMatchId={replayInitialMatchId}
-          onClose={() => setShowReplayModal(false)}
-        />
-      )}
-    </div>
-  );
-}
-
-function CardActionModal({
-  card,
-  fromReserved,
-  player,
-  canAct,
-  onBuy,
-  onReserve,
-  onClose,
-}) {
-  const { items, goldNeeded, affordable } = getCardPaymentBreakdown(player, card);
-  const canReserveMore = !fromReserved && (player?.reserved?.length || 0) < 3;
-
+  // VIEW 4: FULL-BLEED DIRECT-PLAY RENAISSANCE TABLETOP (sandbox / tv / agent)
   return (
-    <div
-      className="steam-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="개발 카드 상세"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="steam-modal-card">
-        <div className="modal-header-row">
-          <h2 className="modal-title">
-            {fromReserved ? '킵한 개발 카드' : `${card.level}단계 개발 카드`} · {GEM_META[card.color]?.label}
-          </h2>
-          <button
-            type="button"
-            className="dock-icon-btn"
-            style={{ width: 30, height: 30 }}
-            onClick={onClose}
-            aria-label="창 닫기"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="modal-card-preview-row">
-          <DevelopmentCard card={card} affordable={affordable} />
-          <div className="modal-cost-breakdown">
-            <div style={{ fontSize: '0.82rem', color: 'var(--gold-primary)', fontWeight: 700 }}>
-              필요 보석 (할인 적용)
-            </div>
-            {items.map((item) => (
-              <div key={item.color} className="modal-cost-line">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <FacetedGemSvg color={item.color} size={16} />
-                  <span>{GEM_META[item.color]?.short}</span>
-                </span>
-                <span className={`numeric ${item.shortfall === 0 ? 'modal-cost-ok' : 'modal-cost-short'}`}>
-                  보유 {item.held} / 필요 {item.net}
-                  {item.discount > 0 ? ` (-${item.discount})` : ''}
-                </span>
-              </div>
-            ))}
-            {goldNeeded > 0 && (
-              <div className="modal-cost-line">
-                <span style={{ color: 'var(--gold-bright)' }}>필요 황금 조커</span>
-                <span className={`numeric ${affordable ? 'modal-cost-ok' : 'modal-cost-short'}`}>
-                  {goldNeeded}개 (보유 {player?.gems?.gold || 0})
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className={`modal-actions-row ${fromReserved ? 'is-single' : ''}`}>
-          <button
-            type="button"
-            className="modal-btn-buy"
-            disabled={!canAct || !affordable}
-            onClick={onBuy}
-            data-action-buy="true"
-          >
-            <ShoppingBag size={16} />
-            {affordable ? '구매하기' : '보석 부족'}
-          </button>
-
-          {!fromReserved && (
-            <button
-              type="button"
-              className="modal-btn-reserve"
-              disabled={!canAct || !canReserveMore}
-              onClick={onReserve}
-              data-action-reserve="true"
-            >
-              <Bookmark size={16} />
-              {canReserveMore ? '킵하기 (+황금 1)' : '킵 슬롯 가득 참'}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    <TabletopView
+      viewMode={viewMode}
+      sandboxMode={sandboxMode}
+      isCastReceiver={isCastReceiver}
+      activeRoomCode={activeRoomCode}
+      shareOrigin={shareOrigin}
+      serverOrigin={SERVER_ORIGIN}
+      toastMsg={toastMsg}
+      audio={audio}
+      fx={fx}
+      gameState={gameState}
+      players={players}
+      currentPlayer={currentPlayer}
+      humanPlayer={humanPlayer}
+      dockMerchant={dockMerchant}
+      leftOpponents={leftOpponents}
+      playerId={playerId}
+      isHumanTurn={isHumanTurn}
+      isHumanActiveClock={isHumanActiveClock}
+      isTurnUrgent={isTurnUrgent}
+      turnRemainingSec={turnRemainingSec}
+      turnProgress={turnProgress}
+      selectedGems={selectedGems}
+      setSelectedGems={setSelectedGems}
+      requiredDistinctGems={requiredDistinctGems}
+      canSubmitGemPick={canSubmitGemPick}
+      inspectCard={inspectCard}
+      setInspectCard={setInspectCard}
+      inspectedPlayerId={inspectedPlayerId}
+      setInspectedPlayerId={setInspectedPlayerId}
+      mustReturnGems={mustReturnGems}
+      returnSelection={returnSelection}
+      selectedReturnTotal={selectedReturnTotal}
+      excessToReturn={excessToReturn}
+      showChronicle={showChronicle}
+      setShowChronicle={setShowChronicle}
+      confirmRestart={confirmRestart}
+      setConfirmRestart={setConfirmRestart}
+      canControlActiveRoom={canControlActiveRoom}
+      mcpRoomInfo={mcpRoomInfo}
+      showMcpDrawer={showMcpDrawer}
+      setShowMcpDrawer={setShowMcpDrawer}
+      showReplayModal={showReplayModal}
+      replayInitialMatchId={replayInitialMatchId}
+      onOpenMcpDrawer={handleOpenMcpDrawer}
+      onStartPartyGame={handleStartPartyGame}
+      onInspectCard={handleInspectCard}
+      onToggleGemPick={handleToggleGemPick}
+      onRemovePickedGemAt={removePickedGemAt}
+      onConfirmGems={handleConfirmGems}
+      onBuyCard={handleBuyCard}
+      onReserveCard={handleReserveCard}
+      onCancelAutoMode={handleCancelAutoMode}
+      onAdjustReturnColor={adjustReturnColor}
+      onSubmitGemReturn={handleSubmitGemReturn}
+      onExplicitRestart={handleExplicitRestart}
+      onEndOfGameRestart={handleEndOfGameRestart}
+      onReturnHomeFromTabletop={handleReturnHomeFromTabletop}
+      onReturnHomeFromVictory={handleReturnHomeFromVictory}
+      onOpenReplayArchive={handleOpenReplayArchive}
+      onCloseReplayModal={() => setShowReplayModal(false)}
+    />
   );
 }

@@ -205,10 +205,15 @@ export function buildBroadcastHighlights(game) {
 
   // 1. Endgame / Victory alerts
   if (game.status === 'finished' && game.winner) {
+    const coWinners = Array.isArray(game.winners) && game.winners.length > 1 ? game.winners : [game.winner];
+    const summary =
+      coWinners.length > 1
+        ? `${coWinners.map((w) => w.name).join(', ')} 공동 우승 (${game.winner.points} PV, 카드 ${game.winner.cards?.length || 0}장)`
+        : `${game.winner.name} 승리 (${game.winner.points} PV, 카드 ${game.winner.cards?.length || 0}장)`;
     highlights.push({
       type: 'match-finished',
       severity: 'turning-point',
-      summary: `${game.winner.name} 승리 (${game.winner.points} PV, 카드 ${game.winner.cards?.length || 0}장)`,
+      summary,
     });
   } else {
     const finalRoundTriggerers = game.players.filter((p) => p.points >= 15);
@@ -383,6 +388,17 @@ export function buildRoleScopedState(
           cardCount: game.winner.cards?.length || 0,
         }
       : null,
+    winners: (Array.isArray(game.winners) && game.winners.length > 0
+      ? game.winners
+      : game.winner
+        ? [game.winner]
+        : []
+    ).map((w) => ({
+      id: w.id,
+      name: w.name,
+      points: w.points,
+      cardCount: w.cards?.length || 0,
+    })),
     recentLogs: (game.logs || []).slice(0, 15),
     commentary: (room.commentary || []).slice(-12),
     lastSavedMatchId: room.lastSavedMatchId || null,

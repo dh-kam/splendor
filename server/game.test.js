@@ -205,4 +205,21 @@ test('official Splendor deck has 90 unique cards (40/30/20) and balanced Tier 3 
   for (const card of tier3ThreePt) {
     assert.equal(Object.keys(card.cost).length, 4, `${card.id} should have 4-color cost`);
   }
+
+  // All 10 official nobles must have unique canonical cost signatures and balanced color frequency (5 each)
+  const nobleSigs = NOBLES.map((n) =>
+    Object.entries(n.cost)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([c, v]) => `${c}:${v}`)
+      .join(',')
+  );
+  assert.equal(new Set(nobleSigs).size, 10, 'All 10 nobles must have unique cost combinations');
+
+  const colorFreq = { white: 0, blue: 0, green: 0, red: 0, black: 0 };
+  for (const n of NOBLES) {
+    for (const c of Object.keys(n.cost)) {
+      colorFreq[c] += 1;
+    }
+  }
+  assert.deepEqual(colorFreq, { white: 5, blue: 5, green: 5, red: 5, black: 5 });
 });

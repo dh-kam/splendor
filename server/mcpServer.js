@@ -21,7 +21,7 @@ import {
   buildBroadcastHighlights,
 } from './legalActions.js';
 import { analyzeMatchReplay, isValidMatchId } from './replayStore.js';
-import { normalizeRoomCode } from './roomManager.js';
+import { normalizeRoomCode, constantTimeTokenEqual } from './roomManager.js';
 
 const requestContextStorage = new AsyncLocalStorage();
 const GEM_COLOR_ENUM = z.enum(['white', 'blue', 'green', 'red', 'black']);
@@ -59,14 +59,19 @@ export function sanitizeTimelineTurnForViewer(turn, { isOmniscient, viewerPlayer
     };
   }
 
-  const sanitizedMissed =
-    turn.missedAffordableHighPv?.source === 'reserved' ? null : turn.missedAffordableHighPv;
+  const isReservedMissed = turn.missedAffordableHighPv?.source === 'reserved';
+  const sanitizedMissed = isReservedMissed ? null : turn.missedAffordableHighPv;
+  const sanitizedFlags =
+    isReservedMissed && Array.isArray(turn.strategicFlags)
+      ? turn.strategicFlags.filter((f) => f !== 'missed-high-pv-buy')
+      : turn.strategicFlags;
 
   return {
     ...turn,
     action: sanitizedAction,
     rationale: isMatchFinished ? turn.rationale : null,
     missedAffordableHighPv: sanitizedMissed,
+    strategicFlags: sanitizedFlags,
     preActor: maskSnapshot(turn.preActor),
     postActor: maskSnapshot(turn.postActor),
   };
@@ -271,6 +276,21 @@ export function createSplendorMcpServer({
       }
       const token = resolveEffectiveToken(null);
       const auth = roomManager.verifyRoomToken(room, token);
+      if (room.mode !== 'agent' && !auth.valid) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: 'application/json',
+              text: JSON.stringify(
+                { error: 'unauthorized', message: 'Valid room token is required to read a private party room.' },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      }
       const role = auth.valid
         ? auth.role === 'commentator'
           ? 'commentator'
@@ -464,9 +484,22 @@ export function createSplendorMcpServer({
           .optional()
           .describe('MCP agent turn timeout in ms (e.g. 30000, 60000, 90000, or 0 for unlimited). Default 60000.'),
         roomCode: z.string().max(10).optional().describe('Optional custom 4-10 char room code.'),
+        adminToken: z
+          .string()
+          .min(8)
+          .max(128)
+          .optional()
+          .describe('Optional admin token when MCP_CREATE_ROOM_TOKEN is configured on the server.'),
       },
     },
-    async ({ seats, agentTurnDurationMs, roomCode }) => {
+    async ({ seats, agentTurnDurationMs, roomCode, adminToken }) => {
+      const requiredAdminToken = (process.env.MCP_CREATE_ROOM_TOKEN || '').trim();
+      if (requiredAdminToken) {
+        const provided = resolveEffectiveToken(adminToken);
+        if (!provided || !constantTimeTokenEqual(provided, requiredAdminToken)) {
+          return toolError('unauthorized', 'Valid admin token is required to create MCP agent rooms.');
+        }
+      }
       const created = roomManager.createAgentRoom({
         seats,
         agentTurnDurationMs,
@@ -584,6 +617,9 @@ export function createSplendorMcpServer({
       if (!room) return toolError('room-not-found', 'Room not found.');
       const effToken = resolveEffectiveToken(token);
       const auth = roomManager.verifyRoomToken(room, effToken);
+      if (room.mode !== 'agent' && !auth.valid) {
+        return toolError('unauthorized', 'Valid room token is required to inspect a private party room.');
+      }
       const role = auth.valid
         ? auth.role === 'commentator'
           ? 'commentator'
@@ -841,13 +877,18 @@ export function createSplendorMcpServer({
     async ({ roomCode, token, cardId }) => {
       const check = validateGameplayActor(roomCode, token, undefined);
       if (check.error) return check.error;
-      if (cardId) {
-        check.room.game.setFocus(check.playerId, cardId);
+      const cleanCardId = typeof cardId === 'string' ? cardId.trim() : '';
+      let changed;
+      if (cleanCardId) {
+        changed = check.room.game.setFocus(check.playerId, cleanCardId);
       } else {
+        changed = Boolean(check.room.game.focusMap?.[check.playerId]);
         check.room.game.clearFocus(check.playerId);
       }
-      broadcastRoomState(check.room);
-      return jsonText({ ok: true, playerId: check.playerId, focusedCardId: cardId || null });
+      if (changed) {
+        broadcastRoomState(check.room);
+      }
+      return jsonText({ ok: true, playerId: check.playerId, focusedCardId: cleanCardId || null });
     }
   );
 
@@ -859,20 +900,35 @@ export function createSplendorMcpServer({
     'get_broadcast_feed',
     {
       description:
-        'Omniscient broadcast feed for the Commentator AI Agent. Reveals ALL players’ hidden reserved cards, remaining turn clock, recent turn deltas, and automated strategic highlights.',
+        'Omniscient broadcast feed for the Commentator AI Agent. Reveals ALL players’ hidden reserved cards, remaining turn clock, recent turn deltas, and automated strategic highlights. Optionally pass sinceTurnSequence + waitMs to long-poll cleanly until the next turn completes.',
       inputSchema: {
         roomCode: z.string().min(4).max(10),
         token: z.string().min(8).max(128).optional().describe('Commentator token (or Authorization: Bearer).'),
         sinceTurnSequence: z.number().int().min(0).optional(),
+        waitMs: z
+          .number()
+          .int()
+          .min(0)
+          .max(30000)
+          .optional()
+          .default(0)
+          .describe('Optional long-poll wait in ms (requires sinceTurnSequence) to wake on the next turn without busy-polling.'),
       },
     },
-    async ({ roomCode, token, sinceTurnSequence }) => {
+    async ({ roomCode, token, sinceTurnSequence, waitMs }) => {
       const room = roomManager.getPartyRoomByCode(roomCode);
       if (!room) return toolError('room-not-found', 'Room not found.');
       const effToken = resolveEffectiveToken(token);
       const auth = roomManager.verifyRoomToken(room, effToken);
       if (!auth.valid || auth.role !== 'commentator') {
         return toolError('unauthorized', 'Valid commentatorToken is required for omniscient broadcast access.');
+      }
+      let wakeReason = 'immediate';
+      if (typeof sinceTurnSequence === 'number' && waitMs > 0) {
+        const waitRes = await roomManager.waitForTurnAdvance(room, sinceTurnSequence, waitMs, {
+          signal: getRequestAbortSignal(),
+        });
+        wakeReason = waitRes.reason;
       }
       const state = buildRoleScopedState(room, { role: 'commentator' });
       const allTurns = room.matchRecorder?.turns || [];
@@ -882,6 +938,7 @@ export function createSplendorMcpServer({
           : allTurns.slice(-10);
       return jsonText({
         ok: true,
+        wakeReason,
         state,
         highlights: buildBroadcastHighlights(room.game),
         deltaTurns,
@@ -1103,6 +1160,7 @@ export function createMcpExpressRouter({
   const router = express.Router();
   const sessions = new Map(); // sessionId -> { transport, server, lastUsedAt }
   const ipRateBuckets = new Map(); // ip -> { windowStart, count }
+  let pendingInits = 0;
 
   // Periodic cleanup of stale MCP HTTP sessions and IP rate buckets
   const cleanupTimer = setInterval(() => {
@@ -1141,8 +1199,11 @@ export function createMcpExpressRouter({
       res.setHeader('Vary', 'Origin');
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Mcp-Session-Id, Authorization, Accept');
-    res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, Authorization, Accept'
+    );
+    res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id, Mcp-Protocol-Version');
 
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -1200,7 +1261,7 @@ export function createMcpExpressRouter({
         }
 
         if (!sessionId && isInitializeRequest(req.body)) {
-          if (sessions.size >= maxSessions) {
+          if (sessions.size + pendingInits >= maxSessions) {
             res.status(503).json({
               jsonrpc: '2.0',
               error: {
@@ -1211,38 +1272,42 @@ export function createMcpExpressRouter({
             });
             return;
           }
-          const mcpServer = createSplendorMcpServer({
-            roomManager,
-            replayStore,
-            executeRecordedAction,
-            broadcastRoomState,
-            emitCommentary,
-          });
-
-          const transport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => crypto.randomUUID(),
-            onsessioninitialized: (sid) => {
-              sessions.set(sid, { transport, server: mcpServer, lastUsedAt: Date.now() });
-            },
-          });
-
-          transport.onclose = () => {
-            if (transport.sessionId) {
-              sessions.delete(transport.sessionId);
-            }
-          };
-
+          pendingInits += 1;
+          let transport = null;
           try {
+            const mcpServer = createSplendorMcpServer({
+              roomManager,
+              replayStore,
+              executeRecordedAction,
+              broadcastRoomState,
+              emitCommentary,
+            });
+
+            transport = new StreamableHTTPServerTransport({
+              sessionIdGenerator: () => crypto.randomUUID(),
+              onsessioninitialized: (sid) => {
+                sessions.set(sid, { transport, server: mcpServer, lastUsedAt: Date.now() });
+              },
+            });
+
+            transport.onclose = () => {
+              if (transport.sessionId) {
+                sessions.delete(transport.sessionId);
+              }
+            };
+
             await mcpServer.connect(transport);
             await transport.handleRequest(req, res, req.body);
           } catch (initErr) {
-            if (transport.sessionId) sessions.delete(transport.sessionId);
+            if (transport?.sessionId) sessions.delete(transport.sessionId);
             try {
-              await transport.close?.();
+              await transport?.close?.();
             } catch {
               // ignore cleanup errors
             }
             throw initErr;
+          } finally {
+            pendingInits = Math.max(0, pendingInits - 1);
           }
           return;
         }
@@ -1315,5 +1380,22 @@ export function createMcpExpressRouter({
   });
 
   router.activeSessionCount = () => sessions.size;
+  router.close = () => {
+    clearInterval(cleanupTimer);
+    for (const entry of [...sessions.values()]) {
+      try {
+        entry.transport.close?.();
+      } catch {
+        // ignore close errors
+      }
+      try {
+        entry.server.close?.();
+      } catch {
+        // ignore close errors
+      }
+    }
+    sessions.clear();
+    ipRateBuckets.clear();
+  };
   return router;
 }

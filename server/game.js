@@ -111,10 +111,14 @@ export class SplendorGame {
         this.turnDeadlineAt = null;
         this.log(`인원 부족으로 게임이 종료되었습니다.`);
       } else if (this.players.length > 0) {
+        const removedActive = idx === this.currentPlayerIndex;
         if (idx < this.currentPlayerIndex) {
           this.currentPlayerIndex -= 1;
         } else if (this.currentPlayerIndex >= this.players.length) {
           this.currentPlayerIndex = 0;
+        }
+        if (this.status === 'playing' && removedActive) {
+          this.resetTurnClock();
         }
       } else {
         this.currentPlayerIndex = 0;
