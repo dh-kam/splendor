@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  shouldUseLocalGameTransport,
+  createLocalGameSocket,
+} from './localGameTransport.js';
+
+test('shouldUseLocalGameTransport enables local engine on GitHub Pages or static build unless backend server is specified', () => {
+  assert.equal(
+    shouldUseLocalGameTransport({ staticEnv: '1', serverUrlEnv: '', bridgeServerUrl: '', search: '', hostname: 'example.com' }),
+    true
+  );
+  assert.equal(
+    shouldUseLocalGameTransport({ staticEnv: '', serverUrlEnv: '', bridgeServerUrl: '', search: '', hostname: 'dh-kam.github.io' }),
+    true
+  );
+  // Explicit ?server= or VITE_SERVER_URL disables local fallback to connect to real Socket.IO server
+  assert.equal(
+    shouldUseLocalGameTransport({
+      staticEnv: '1',
+      serverUrlEnv: 'https://splendor-api.example.com',
+      bridgeServerUrl: '',
+      search: '',
+      hostname: 'dh-kam.github.io',
+    }),
+    false
+  );
+  assert.equal(
+    shouldUseLocalGameTransport({
+      staticEnv: '1',
+      serverUrlEnv: '',
+      bridgeServerUrl: '',
+      search: '?server=https://splendor-api.example.com',
+      hostname: 'dh-kam.github.io',
+    }),
+    false
+  );
+  // Normal localhost / self-hosted deployment uses real Socket.IO
+  assert.equal(
+    shouldUseLocalGameTransport({ staticEnv: '', serverUrlEnv: '', bridgeServerUrl: '', search: '', hostname: 'localhost' }),
+    false
+  );
+});
+
+test('createLocalGameSocket runs full Solo PvE sandbox lifecycle and AI turns without a backend server', async () => {
+  const sock = createLocalGameSocket({ aiDelayMs: 25 });
+  const states = [];
+  const errors = [];
+
+  sock.on('state-update', (st) => states.push(st));
+  sock.on('error-message', (msg) => errors.push(msg));
+
+  try {
+    sock.emit('start-sandbox', {
+      roomId: 'test_local_1',
+      mode: 'pve',
+      count: 3,
+      playerId: 'human_1',
+      playerName: '베네치아 상인',
+    });
+
+    assert.equal(states.length, 1);
+    const first = states[0];
+    assert.equal(first.status, 'playing');
+    assert.equal(first.roomId, 'sandbox:test_local_1');
+    assert.equal(first.players.length, 3);
+    assert.equal(first.players[0].id, 'human_1');
+    assert.equal(first.currentPlayerIndex, 0);
+
+    // Human takes 3 distinct gems -> turn advances to AI1, which automatically plays after 25ms
+    sock.emit('take-gems', { playerId: 'human_1', colors: ['white', 'blue', 'green'] });
+    assert.equal(states[states.length - 1].players[0].gems.white, 1);
+    assert.equal(states[states.length - 1].currentPlayerIndex, 1);
+
+    // Wait for both AI opponents to complete their turns and return turn back to human
+    await new Promise((r) => setTimeout(r, 140));
+    const afterAi = states[states.length - 1];
+    assert.equal(afterAi.currentPlayerIndex, 0);
+    assert.ok(afterAi.turnSequence >= 4);
+
+    // Restart produces a fresh match cleanly
+    sock.emit('restart-game', { trigger: 'explicit-user-restart', explicitConfirm: true });
+    const restarted = states[states.length - 1];
+    assert.equal(restarted.turnSequence, 1);
+    assert.equal(restarted.players[0].gems.white, 0);
+
+    // Backend-only party creation emits friendly Korean guidance toast instead of hanging
+    sock.emit('create-party-room', { playerId: 'human_1', name: '호스트' });
+    assert.ok(errors.some((m) => m.includes('GitHub Pages')));
+  } finally {
+    sock.destroy();
+  }
+});

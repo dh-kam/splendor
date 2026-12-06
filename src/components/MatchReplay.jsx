@@ -30,6 +30,7 @@ import {
   computeClientReplayAnalysis,
   buildSampleDemoReplay,
 } from '../utils/replayBoardState';
+import { listBrowserReplays } from '../utils/localGameTransport';
 
 const FLAG_LABELS = {
   'missed-high-pv-buy': '고득점 구매 기회 놓침',
@@ -110,6 +111,7 @@ export function MatchReplay({
   apiOrigin = '',
   initialMatchId = null,
   initialReplay = null,
+  staticMode = false,
   onClose = null,
 }) {
   const baseUrl = apiOrigin ? apiOrigin.replace(/\/+$/, '') : '';
@@ -117,21 +119,38 @@ export function MatchReplay({
 
   const [serverReplays, setServerReplays] = useState([]);
   const [localReplaysMap, setLocalReplaysMap] = useState(() => {
+    const seeded = {};
     if (initialReplay) {
       const checked = validateReplayJson(initialReplay);
       if (checked.valid) {
-        return { [checked.replay.matchId]: checked.replay };
+        seeded[checked.replay.matchId] = checked.replay;
       }
     }
-    return {};
+    for (const saved of listBrowserReplays()) {
+      const checked = validateReplayJson(saved);
+      if (checked.valid && !seeded[checked.replay.matchId]) {
+        seeded[checked.replay.matchId] = checked.replay;
+      }
+    }
+    if (staticMode && Object.keys(seeded).length === 0) {
+      const demo = buildSampleDemoReplay();
+      seeded[demo.matchId] = demo;
+    }
+    return seeded;
   });
-  const [loadingList, setLoadingList] = useState(!initialReplay);
+  const [loadingList, setLoadingList] = useState(!initialReplay && !staticMode);
   const [selectedMatchId, setSelectedMatchId] = useState(() => {
     if (initialReplay) {
       const checked = validateReplayJson(initialReplay);
       if (checked.valid) return checked.replay.matchId;
     }
-    return initialMatchId;
+    if (initialMatchId) return initialMatchId;
+    if (staticMode) {
+      const saved = listBrowserReplays();
+      if (saved[0]?.matchId) return saved[0].matchId;
+      return buildSampleDemoReplay().matchId;
+    }
+    return null;
   });
   const [fetchedReplay, setFetchedReplay] = useState(null);
   const [fetchedAnalysis, setFetchedAnalysis] = useState(null);
@@ -157,13 +176,18 @@ export function MatchReplay({
   }, [localReplaysMap, serverReplays]);
 
   const fetchReplayList = useCallback(async () => {
+    if (staticMode) return [];
     const res = await fetch(`${baseUrl}/api/replays?limit=40`);
     if (!res.ok) throw new Error('서버 기보 목록을 불러오지 못했습니다.');
     const data = await res.json();
     return Array.isArray(data.replays) ? data.replays : [];
-  }, [baseUrl]);
+  }, [baseUrl, staticMode]);
 
   const loadReplayList = useCallback(async () => {
+    if (staticMode) {
+      setLoadingList(false);
+      return;
+    }
     setLoadingList(true);
     setErrorMsg(null);
     try {
@@ -180,9 +204,10 @@ export function MatchReplay({
     } finally {
       setLoadingList(false);
     }
-  }, [fetchReplayList, initialMatchId]);
+  }, [fetchReplayList, initialMatchId, staticMode]);
 
   useEffect(() => {
+    if (staticMode) return undefined;
     let cancelled = false;
     fetchReplayList()
       .then((list) => {
@@ -204,7 +229,7 @@ export function MatchReplay({
     return () => {
       cancelled = true;
     };
-  }, [fetchReplayList, initialMatchId]);
+  }, [fetchReplayList, initialMatchId, staticMode]);
 
   const isLocalSelected = Boolean(selectedMatchId && localReplaysMap[selectedMatchId]);
 

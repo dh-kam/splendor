@@ -47,6 +47,7 @@ export function TabletopView({
   activeRoomCode,
   shareOrigin,
   serverOrigin,
+  staticMode = false,
   toastMsg,
   audio,
   fx,
@@ -768,6 +769,7 @@ export function TabletopView({
         <ReplayModal
           apiOrigin={serverOrigin}
           initialMatchId={replayInitialMatchId}
+          staticMode={staticMode}
           onClose={onCloseReplayModal}
         />
       )}

@@ -5,7 +5,7 @@ import { MatchReplay } from './MatchReplay';
  * Modal shell hosting the interactive visual MatchReplay theater.
  * Closes cleanly on backdrop click or Escape key.
  */
-export function ReplayModal({ apiOrigin = '', initialMatchId = null, onClose }) {
+export function ReplayModal({ apiOrigin = '', initialMatchId = null, staticMode = false, onClose }) {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -27,7 +27,12 @@ export function ReplayModal({ apiOrigin = '', initialMatchId = null, onClose }) 
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <MatchReplay apiOrigin={apiOrigin} initialMatchId={initialMatchId} onClose={onClose} />
+      <MatchReplay
+        apiOrigin={apiOrigin}
+        initialMatchId={initialMatchId}
+        staticMode={staticMode}
+        onClose={onClose}
+      />
     </div>
   );
 }

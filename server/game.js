@@ -1,10 +1,37 @@
-import crypto from 'crypto';
 import { LEVEL_1_CARDS, LEVEL_2_CARDS, LEVEL_3_CARDS, NOBLES } from './cards.js';
+
+function secureRandomInt(max) {
+  if (max <= 1) return 0;
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const range = 0x100000000;
+    const limit = range - (range % max);
+    const buf = new Uint32Array(1);
+    let val;
+    do {
+      globalThis.crypto.getRandomValues(buf);
+      val = buf[0];
+    } while (val >= limit);
+    return val % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+function secureRandomHex(byteLen = 5) {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(byteLen);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random()
+    .toString(16)
+    .slice(2, 2 + byteLen * 2)
+    .padEnd(byteLen * 2, '0');
+}
 
 function shuffle(array) {
   const arr = [...array];
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = crypto.randomInt(i + 1);
+    const j = secureRandomInt(i + 1);
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
@@ -225,7 +252,7 @@ export class SplendorGame {
 
   log(message) {
     this.logs.unshift({
-      id: crypto.randomBytes(5).toString('hex'),
+      id: secureRandomHex(5),
       time: new Date().toLocaleTimeString(),
       text: message
     });

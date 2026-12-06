@@ -21,12 +21,14 @@ import { ReplayModal } from '../components/ReplayModal';
 import { PORTRAITS } from '../utils/gemMeta';
 import { MAX_PARTY_PLAYERS, sanitizeRoomCodeInput } from '../utils/castBridge';
 
+const pubVideo = (file) => `${import.meta.env.BASE_URL}videos/${file}`;
+
 const SETUP_SPEC_SEATS = [
   {
     name: '로렌초',
     role: 'AI 상인',
     img: PORTRAITS.lorenzo,
-    videoSrc: '/videos/portrait_lorenzo_gesture.mp4',
+    videoSrc: pubVideo('portrait_lorenzo_gesture.mp4'),
     portraitPos: '50% 40%',
     isHuman: false,
   },
@@ -34,7 +36,7 @@ const SETUP_SPEC_SEATS = [
     name: '베아트리체',
     role: 'AI 상인',
     img: PORTRAITS.beatrice,
-    videoSrc: '/videos/portrait_beatrice_gesture.mp4?v=3',
+    videoSrc: pubVideo('portrait_beatrice_gesture.mp4?v=3'),
     portraitPos: '50% 22%',
     isHuman: false,
   },
@@ -42,7 +44,7 @@ const SETUP_SPEC_SEATS = [
     name: '코시모',
     role: 'AI 상인',
     img: PORTRAITS.cosimo,
-    videoSrc: '/videos/portrait_cosimo_gesture.mp4',
+    videoSrc: pubVideo('portrait_cosimo_gesture.mp4'),
     portraitPos: '50% 28%',
     isHuman: false,
   },
@@ -61,7 +63,7 @@ const SETUP_PVE_SEATS = [
     name: '베네치아 상인',
     role: '플레이어',
     img: PORTRAITS.player,
-    videoSrc: '/videos/portrait_player_gesture.mp4',
+    videoSrc: pubVideo('portrait_player_gesture.mp4'),
     portraitPos: '50% 24%',
     isHuman: true,
   },
@@ -69,7 +71,7 @@ const SETUP_PVE_SEATS = [
     name: '로렌초',
     role: 'AI 상인',
     img: PORTRAITS.lorenzo,
-    videoSrc: '/videos/portrait_lorenzo_gesture.mp4',
+    videoSrc: pubVideo('portrait_lorenzo_gesture.mp4'),
     portraitPos: '50% 40%',
     isHuman: false,
   },
@@ -77,7 +79,7 @@ const SETUP_PVE_SEATS = [
     name: '베아트리체',
     role: 'AI 상인',
     img: PORTRAITS.beatrice,
-    videoSrc: '/videos/portrait_beatrice_gesture.mp4?v=3',
+    videoSrc: pubVideo('portrait_beatrice_gesture.mp4?v=3'),
     portraitPos: '50% 22%',
     isHuman: false,
   },
@@ -85,7 +87,7 @@ const SETUP_PVE_SEATS = [
     name: '코시모',
     role: 'AI 상인',
     img: PORTRAITS.cosimo,
-    videoSrc: '/videos/portrait_cosimo_gesture.mp4',
+    videoSrc: pubVideo('portrait_cosimo_gesture.mp4'),
     portraitPos: '50% 28%',
     isHuman: false,
   },
@@ -118,6 +120,7 @@ export function SetupView({
   replayInitialMatchId,
   onCloseReplayModal,
   serverOrigin,
+  staticMode = false,
 }) {
   const [spotlightSeatIdx, setSpotlightSeatIdx] = useState(null);
   const spotlightRestTimerRef = useRef(null);
@@ -541,6 +544,7 @@ export function SetupView({
         <ReplayModal
           apiOrigin={serverOrigin}
           initialMatchId={replayInitialMatchId}
+          staticMode={staticMode}
           onClose={onCloseReplayModal}
         />
       )}

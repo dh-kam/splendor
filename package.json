@@ -1,11 +1,12 @@
 {
   "name": "splendor",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "node server/index.js",
     "build": "vite build",
+    "build:pages": "VITE_BASE_PATH=/splendor/ VITE_STATIC_MODE=1 vite build",
     "lint": "eslint .",
     "test": "node --test server/*.test.js src/utils/*.test.js",
     "preview": "vite preview",

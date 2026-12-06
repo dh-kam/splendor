@@ -21,13 +21,16 @@ export const STEAM_TOKEN_ORDER = ['gold', 'black', 'red', 'green', 'blue', 'whit
 export const GEM_COLORS = ['white', 'blue', 'green', 'red', 'black'];
 export const ALL_GEM_COLORS = ['white', 'blue', 'green', 'red', 'black', 'gold'];
 
+const PUBLIC_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
+const pub = (relPath) => `${PUBLIC_BASE}${relPath.replace(/^\/+/, '')}`;
+
 export const PORTRAITS = {
   player: portraitMerchantPlayer,
   lorenzo: portraitAiLorenzo,
   beatrice: portraitAiBeatrice,
   cosimo: portraitAiCosimo,
   emperor: portraitNobleEmperor,
-  duchess: '/images/noble.jpg',
+  duchess: pub('images/noble.jpg'),
 };
 
 const PLAYER_PORTRAIT_CYCLE = [
@@ -38,7 +41,7 @@ const PLAYER_PORTRAIT_CYCLE = [
 ];
 
 const NOBLE_PORTRAIT_CYCLE = [
-  '/images/noble.jpg',
+  pub('images/noble.jpg'),
   portraitNobleEmperor,
   portraitAiBeatrice,
   portraitAiCosimo,
@@ -65,25 +68,25 @@ export function getNoblePortrait(noble, index = 0) {
 
 const CARD_ART_MAP = {
   1: {
-    white: { img: '/images/mine.jpg', pos: 'center 40%' },
-    blue: { img: '/images/caravan.jpg', pos: 'center 45%' },
-    green: { img: '/images/mine.jpg', pos: '75% 30%' },
-    red: { img: '/images/caravan.jpg', pos: '20% 50%' },
-    black: { img: '/images/gem_cutter.jpg', pos: 'center 35%' },
+    white: { img: pub('images/mine.jpg'), pos: 'center 40%' },
+    blue: { img: pub('images/caravan.jpg'), pos: 'center 45%' },
+    green: { img: pub('images/mine.jpg'), pos: '75% 30%' },
+    red: { img: pub('images/caravan.jpg'), pos: '20% 50%' },
+    black: { img: pub('images/gem_cutter.jpg'), pos: 'center 35%' },
   },
   2: {
-    white: { img: '/images/ship.jpg', pos: 'center 45%' },
-    blue: { img: '/images/gem_cutter.jpg', pos: 'center 35%' },
-    green: { img: '/images/caravan.jpg', pos: '65% 40%' },
-    red: { img: '/images/gem_cutter.jpg', pos: '25% 40%' },
-    black: { img: '/images/ship.jpg', pos: '80% 45%' },
+    white: { img: pub('images/ship.jpg'), pos: 'center 45%' },
+    blue: { img: pub('images/gem_cutter.jpg'), pos: 'center 35%' },
+    green: { img: pub('images/caravan.jpg'), pos: '65% 40%' },
+    red: { img: pub('images/gem_cutter.jpg'), pos: '25% 40%' },
+    black: { img: pub('images/ship.jpg'), pos: '80% 45%' },
   },
   3: {
-    white: { img: '/images/jewelry_shop.jpg', pos: 'center 40%' },
-    blue: { img: '/images/ship.jpg', pos: '35% 35%' },
-    green: { img: '/images/jewelry_shop.jpg', pos: '75% 40%' },
-    red: { img: '/images/gem_cutter.jpg', pos: '60% 35%' },
-    black: { img: '/images/jewelry_shop.jpg', pos: '20% 45%' },
+    white: { img: pub('images/jewelry_shop.jpg'), pos: 'center 40%' },
+    blue: { img: pub('images/ship.jpg'), pos: '35% 35%' },
+    green: { img: pub('images/jewelry_shop.jpg'), pos: '75% 40%' },
+    red: { img: pub('images/gem_cutter.jpg'), pos: '60% 35%' },
+    black: { img: pub('images/jewelry_shop.jpg'), pos: '20% 45%' },
   },
 };
 
@@ -98,7 +101,7 @@ const CARD_TINT_MAP = {
 export function getCardArtStyle(card) {
   if (!card || card.id === 'secret') return undefined;
   const entry = CARD_ART_MAP[card.level]?.[card.color] || {
-    img: '/images/jewelry_shop.jpg',
+    img: pub('images/jewelry_shop.jpg'),
     pos: 'center',
   };
   const tint = CARD_TINT_MAP[card.color] || 'rgba(16, 10, 14, 0.08)';

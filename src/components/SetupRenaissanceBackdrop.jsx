@@ -11,7 +11,7 @@ const RENAISSANCE_SCENES = [
   { id: 'harbor', src: harborImg, alt: '지중해 르네상스 무역항 범선', motion: 'pan-left-in' },
 ];
 
-const VIDEO_SRC = '/videos/renaissance_title_bg.mp4?v=2';
+const VIDEO_SRC = `${import.meta.env.BASE_URL}videos/renaissance_title_bg.mp4?v=2`;
 
 /**
  * Full-bleed Renaissance cinematic background reel for the start / title screen.

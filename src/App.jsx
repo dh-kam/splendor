@@ -35,6 +35,10 @@ import {
   getStoredHostToken,
   saveStoredHostToken,
 } from './utils/clientSession';
+import {
+  shouldUseLocalGameTransport,
+  createLocalGameSocket,
+} from './utils/localGameTransport';
 import { useAudioSettings } from './hooks/useAudioSettings';
 import { useTabletopFx } from './hooks/useTabletopFx';
 import { SetupView } from './views/SetupView';
@@ -43,8 +47,10 @@ import { MobileControllerView } from './views/MobileControllerView';
 import { TabletopView } from './views/TabletopView';
 
 const SERVER_ORIGIN = resolveServerOrigin();
-const socket =
-  SERVER_ORIGIN && typeof window !== 'undefined' && SERVER_ORIGIN !== window.location.origin
+const USE_LOCAL_TRANSPORT = shouldUseLocalGameTransport();
+const socket = USE_LOCAL_TRANSPORT
+  ? createLocalGameSocket()
+  : SERVER_ORIGIN && typeof window !== 'undefined' && SERVER_ORIGIN !== window.location.origin
     ? io(SERVER_ORIGIN, { transports: ['websocket', 'polling'] })
     : io({ transports: ['websocket', 'polling'] });
 
@@ -509,6 +515,10 @@ export default function App() {
 
   // Party Room & Chromecast helpers
   const handleCreatePartyRoom = () => {
+    if (USE_LOCAL_TRANSPORT) {
+      socket.emit('create-party-room', { playerId, name: playerName });
+      return;
+    }
     const cleanName = playerName.trim() || '베네치아 상인';
     safeStorageSet('local', 'splendor_player_name', cleanName);
     clearPendingAction();
@@ -526,6 +536,10 @@ export default function App() {
   };
 
   const handleJoinPartyRoom = (rawCode = joinRoomInput) => {
+    if (USE_LOCAL_TRANSPORT) {
+      socket.emit('join-party-room', { roomCode: rawCode, playerId, name: playerName });
+      return;
+    }
     const cleanName = playerName.trim() || '베네치아 상인';
     const normalized = normalizeClientRoomCode(rawCode);
     safeStorageSet('local', 'splendor_player_name', cleanName);
@@ -561,6 +575,10 @@ export default function App() {
   };
 
   const handleOpenTvForRoom = (rawCode = joinRoomInput) => {
+    if (USE_LOCAL_TRANSPORT) {
+      socket.emit('register-tv', { roomCode: rawCode });
+      return;
+    }
     const normalized = normalizeClientRoomCode(rawCode);
     clearPendingAction();
     pendingExplicitResetRef.current = true;
@@ -664,6 +682,10 @@ export default function App() {
   };
 
   const handleCreateAgentRoom = () => {
+    if (USE_LOCAL_TRANSPORT) {
+      socket.emit('create-agent-room', { playerId, name: playerName });
+      return;
+    }
     const cleanName = playerName.trim() || '베네치아 상인';
     safeStorageSet('local', 'splendor_player_name', cleanName);
     clearPendingAction();
@@ -1110,6 +1132,7 @@ export default function App() {
         replayInitialMatchId={replayInitialMatchId}
         onCloseReplayModal={() => setShowReplayModal(false)}
         serverOrigin={SERVER_ORIGIN}
+        staticMode={USE_LOCAL_TRANSPORT}
       />
     );
   }
@@ -1170,6 +1193,7 @@ export default function App() {
         showReplayModal={showReplayModal}
         replayInitialMatchId={replayInitialMatchId}
         serverOrigin={SERVER_ORIGIN}
+        staticMode={USE_LOCAL_TRANSPORT}
         onCreatePartyRoom={handleCreatePartyRoom}
         onJoinPartyRoom={handleJoinPartyRoom}
         onAddPartyAi={handleAddPartyAi}
@@ -1199,6 +1223,7 @@ export default function App() {
       activeRoomCode={activeRoomCode}
       shareOrigin={shareOrigin}
       serverOrigin={SERVER_ORIGIN}
+      staticMode={USE_LOCAL_TRANSPORT}
       toastMsg={toastMsg}
       audio={audio}
       fx={fx}

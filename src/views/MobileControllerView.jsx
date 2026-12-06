@@ -49,6 +49,7 @@ export function MobileControllerView({
   showReplayModal,
   replayInitialMatchId,
   serverOrigin,
+  staticMode = false,
   onCreatePartyRoom,
   onJoinPartyRoom,
   onAddPartyAi,
@@ -484,6 +485,7 @@ export function MobileControllerView({
         <ReplayModal
           apiOrigin={serverOrigin}
           initialMatchId={replayInitialMatchId}
+          staticMode={staticMode}
           onClose={onCloseReplayModal}
         />
       )}
