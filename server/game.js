@@ -44,6 +44,55 @@ export const TURN_TRANSITION_GRACE_MS = 900;
 
 export const NON_GOLD_COLORS = new Set(['white', 'blue', 'green', 'red', 'black']);
 export const ALL_GEM_COLOR_SET = new Set(['white', 'blue', 'green', 'red', 'black', 'gold']);
+export const GEM_COLOR_LIST = ['white', 'blue', 'green', 'red', 'black'];
+
+function cloneCard(card) {
+  if (!card) return card;
+  return {
+    ...card,
+    cost: card.cost ? { ...card.cost } : {},
+  };
+}
+
+function cloneNoble(noble) {
+  if (!noble) return noble;
+  return {
+    ...noble,
+    cost: noble.cost ? { ...noble.cost } : {},
+  };
+}
+
+/**
+ * Computes exact payment for a card strictly from `card.cost` (never `card.color`):
+ * applies permanent bonus discounts per cost color, deducts available gems of each
+ * cost color, and covers any remaining shortfall with gold jokers.
+ */
+export function calculateCardPayment(player, card) {
+  const gemsToPay = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
+  if (!player || !card || card.id === 'secret') {
+    return { affordable: false, gemsToPay, goldRequired: 0 };
+  }
+  const cost = card.cost || {};
+  let goldRequired = 0;
+
+  for (const color of GEM_COLOR_LIST) {
+    const cardCost = cost[color] || 0;
+    const discount = player.discounts?.[color] || 0;
+    const netCost = Math.max(0, cardCost - discount);
+    const held = player.gems?.[color] || 0;
+
+    if (held >= netCost) {
+      gemsToPay[color] = netCost;
+    } else {
+      gemsToPay[color] = held;
+      goldRequired += netCost - held;
+    }
+  }
+
+  const affordable = (player.gems?.gold || 0) >= goldRequired;
+  gemsToPay.gold = goldRequired;
+  return { affordable, gemsToPay, goldRequired };
+}
 
 export class SplendorGame {
   constructor() {
@@ -180,10 +229,10 @@ export class SplendorGame {
       gold: 5
     };
 
-    // Set up decks
-    this.decks[1] = shuffle(LEVEL_1_CARDS);
-    this.decks[2] = shuffle(LEVEL_2_CARDS);
-    this.decks[3] = shuffle(LEVEL_3_CARDS);
+    // Set up decks (clone cards & cost maps so each match has isolated immutable cost objects)
+    this.decks[1] = shuffle(LEVEL_1_CARDS.map(cloneCard));
+    this.decks[2] = shuffle(LEVEL_2_CARDS.map(cloneCard));
+    this.decks[3] = shuffle(LEVEL_3_CARDS.map(cloneCard));
 
     // Set up board
     for (let tier = 1; tier <= 3; tier++) {
@@ -196,7 +245,7 @@ export class SplendorGame {
     }
 
     // Set up nobles
-    const shuffledNobles = shuffle(NOBLES);
+    const shuffledNobles = shuffle(NOBLES.map(cloneNoble));
     this.nobles = shuffledNobles.slice(0, playerCount + 1);
 
     this.currentPlayerIndex = 0;
@@ -461,16 +510,23 @@ export class SplendorGame {
       gotGold = true;
     }
 
-    player.reserved.push(card);
+    const reservedCard = cloneCard(card);
+    player.reserved.push(reservedCard);
     
-    this.log(`${player.name}: ${card.level}단계 카드 킵${gotGold ? ' (황금 +1)' : ''}`);
+    this.log(`${player.name}: ${reservedCard.level}단계 카드 킵${gotGold ? ' (황금 +1)' : ''}`);
     this.endTurn();
     return {
       success: true,
       action: {
         type: 'reserve-card',
-        cardId: card.id,
-        card: { id: card.id, level: card.level, color: card.color, points: card.points },
+        cardId: reservedCard.id,
+        card: {
+          id: reservedCard.id,
+          level: reservedCard.level,
+          color: reservedCard.color,
+          points: reservedCard.points,
+          cost: { ...reservedCard.cost },
+        },
         fromDeck,
         gotGold,
       },
@@ -516,28 +572,11 @@ export class SplendorGame {
       return { success: false, reason: "Card not found" };
     }
 
-    // Calculate cost
-    const cost = card.cost;
-    const gemsToPay = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
-    let goldRequired = 0;
-
-    for (const color of ['white', 'blue', 'green', 'red', 'black']) {
-      const cardCost = cost[color] || 0;
-      const discount = player.discounts[color] || 0;
-      const netCost = Math.max(0, cardCost - discount);
-
-      if (player.gems[color] >= netCost) {
-        gemsToPay[color] = netCost;
-      } else {
-        gemsToPay[color] = player.gems[color];
-        goldRequired += (netCost - player.gems[color]);
-      }
-    }
-
-    if (player.gems.gold < goldRequired) {
+    // Calculate cost strictly from card.cost (never card.color)
+    const { affordable, gemsToPay } = calculateCardPayment(player, card);
+    if (!affordable) {
       return { success: false, reason: "Cannot afford this card" };
     }
-    gemsToPay.gold = goldRequired;
 
     // Execute payment
     for (const color of ['white', 'blue', 'green', 'red', 'black', 'gold']) {
@@ -558,12 +597,13 @@ export class SplendorGame {
     }
 
     // Add card to player
-    player.cards.push(card);
-    player.discounts[card.color]++;
-    player.points += card.points;
+    const purchasedCard = cloneCard(card);
+    player.cards.push(purchasedCard);
+    player.discounts[purchasedCard.color]++;
+    player.points += purchasedCard.points;
 
     const korMap = { white: '다이아', blue: '사파이어', green: '에메랄드', red: '루비', black: '오닉스' };
-    this.log(`${player.name}: ${card.level}단계 ${korMap[card.color] || card.color} 카드 구매 (+${card.points} PV)`);
+    this.log(`${player.name}: ${purchasedCard.level}단계 ${korMap[purchasedCard.color] || purchasedCard.color} 카드 구매 (+${purchasedCard.points} PV)`);
     
     // Check noble visit
     const visitedNobles = this.checkNobles(player);
@@ -573,8 +613,14 @@ export class SplendorGame {
       success: true,
       action: {
         type: 'buy-card',
-        cardId: card.id,
-        card: { id: card.id, level: card.level, color: card.color, points: card.points },
+        cardId: purchasedCard.id,
+        card: {
+          id: purchasedCard.id,
+          level: purchasedCard.level,
+          color: purchasedCard.color,
+          points: purchasedCard.points,
+          cost: { ...purchasedCard.cost },
+        },
         fromReserved,
         gemsPaid: gemsToPay,
       },

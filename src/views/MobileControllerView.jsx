@@ -7,7 +7,7 @@ import { PartyQrModal } from '../components/PartyQrModal';
 import { VictoryModal } from '../components/VictoryModal';
 import { ReplayModal } from '../components/ReplayModal';
 import { GEM_COLORS } from '../utils/gemMeta';
-import { canAffordCard } from '../utils/cardEconomy';
+import { canAffordCard, resolveLiveInspectCard } from '../utils/cardEconomy';
 import {
   MAX_PARTY_PLAYERS,
   sanitizeRoomCodeInput,
@@ -424,17 +424,21 @@ export function MobileControllerView({
         </>
       )}
 
-      {inspectCard && joinedMe && (
-        <CardActionModal
-          card={inspectCard.card}
-          fromReserved={inspectCard.fromReserved}
-          player={joinedMe}
-          canAct={mobileIsMyTurn}
-          onBuy={() => onBuyCard(inspectCard.card)}
-          onReserve={() => onReserveCard(inspectCard.card)}
-          onClose={() => setInspectCard(null)}
-        />
-      )}
+      {inspectCard && joinedMe && (() => {
+        const liveCard = resolveLiveInspectCard(gameState, joinedMe, inspectCard);
+        if (!liveCard) return null;
+        return (
+          <CardActionModal
+            card={liveCard}
+            fromReserved={inspectCard.fromReserved}
+            player={joinedMe}
+            canAct={mobileIsMyTurn}
+            onBuy={() => onBuyCard(liveCard)}
+            onReserve={() => onReserveCard(liveCard)}
+            onClose={() => setInspectCard(null)}
+          />
+        );
+      })()}
 
       {mustReturnGems && joinedMe && (
         <ExcessGemReturnModal

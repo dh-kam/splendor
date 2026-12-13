@@ -168,8 +168,12 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
           ? game.turnPausedRemainingMs
           : null,
       serverNow: Date.now(),
-      nobles: game.nobles,
-      board: game.board,
+      nobles: game.nobles.map((n) => ({ ...n, cost: { ...(n.cost || {}) } })),
+      board: {
+        1: (game.board[1] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+        2: (game.board[2] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+        3: (game.board[3] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+      },
       deckCounts: {
         1: game.decks[1]?.length || 0,
         2: game.decks[2]?.length || 0,
@@ -195,7 +199,7 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
         seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
         agentMeta: p.agentMeta || null,
         aiActive: p.aiActive,
-        reserved: [...p.reserved],
+        reserved: p.reserved.map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
         reservedCount: p.reserved.length,
         cardCount: p.cards.length,
       })),

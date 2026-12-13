@@ -2,6 +2,7 @@
 // and omniscient broadcast highlights for MCP AI Agents & Commentator Agents.
 
 import { buildExcessGemReturn, getMissingGemsCount } from './autoMove.js';
+import { calculateCardPayment } from './game.js';
 
 export const GEM_COLORS = ['white', 'blue', 'green', 'red', 'black'];
 export const ALL_GEM_COLORS = ['white', 'blue', 'green', 'red', 'black', 'gold'];
@@ -11,23 +12,7 @@ export function countTotalGems(gems = {}) {
 }
 
 export function computeCardPayment(player, card) {
-  const gemsToPay = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
-  let goldRequired = 0;
-  for (const color of GEM_COLORS) {
-    const cost = card.cost?.[color] || 0;
-    const discount = player.discounts?.[color] || 0;
-    const net = Math.max(0, cost - discount);
-    const held = player.gems?.[color] || 0;
-    if (held >= net) {
-      gemsToPay[color] = net;
-    } else {
-      gemsToPay[color] = held;
-      goldRequired += net - held;
-    }
-  }
-  const affordable = (player.gems?.gold || 0) >= goldRequired;
-  gemsToPay.gold = goldRequired;
-  return { affordable, gemsToPay, goldRequired };
+  return calculateCardPayment(player, card);
 }
 
 /**
@@ -352,7 +337,7 @@ export function buildRoleScopedState(
       autoMode: Boolean(p.autoMode),
       reservedCount: p.reserved.length,
       reserved: revealReserved
-        ? p.reserved
+        ? p.reserved.map((c) => ({ ...c, cost: { ...(c.cost || {}) } }))
         : p.reserved.map((c) => ({ id: 'secret', level: c.level, color: 'secret' })),
     };
   });
@@ -374,8 +359,12 @@ export function buildRoleScopedState(
     remainingMs,
     serverNow: now,
     gems: { ...game.gems },
-    nobles: game.nobles,
-    board: game.board,
+    nobles: game.nobles.map((n) => ({ ...n, cost: { ...(n.cost || {}) } })),
+    board: {
+      1: (game.board[1] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+      2: (game.board[2] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+      3: (game.board[3] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+    },
     deckCounts: {
       1: game.decks[1]?.length || 0,
       2: game.decks[2]?.length || 0,

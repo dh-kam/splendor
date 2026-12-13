@@ -216,14 +216,18 @@ export function createSplendorServer({
           ? game.turnPausedRemainingMs
           : null,
       serverNow: Date.now(),
-      nobles: game.nobles,
-      board: game.board,
+      nobles: game.nobles.map((n) => ({ ...n, cost: { ...(n.cost || {}) } })),
+      board: {
+        1: (game.board[1] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+        2: (game.board[2] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+        3: (game.board[3] || []).map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+      },
       deckCounts: {
         1: game.decks[1]?.length || 0,
         2: game.decks[2]?.length || 0,
         3: game.decks[3]?.length || 0,
       },
-      gems: game.gems,
+      gems: { ...game.gems },
       logs: game.logs,
       commentary: (room.commentary || []).slice(-15),
       lastSavedMatchId: room.lastSavedMatchId || null,
@@ -246,7 +250,7 @@ export function createSplendorServer({
         // Hide reserved card details if this is not the owning player and not sandbox
         reserved:
           playerId === 'sandbox' || p.id === playerId
-            ? p.reserved
+            ? p.reserved.map((c) => ({ ...c, cost: { ...(c.cost || {}) } }))
             : p.reserved.map((c) => ({ id: 'secret', level: c.level, color: 'secret' })),
         reservedCount: p.reserved.length,
         cardCount: p.cards.length,

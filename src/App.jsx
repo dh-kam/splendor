@@ -101,6 +101,7 @@ import {
   EMPTY_RETURN_SELECTION,
   canAffordCard,
   getCardPaymentBreakdown,
+  resolveLiveInspectCard,
 } from './utils/cardEconomy';
 import {
   escapeAttrValue,
@@ -2691,6 +2692,10 @@ export default function App() {
       Boolean(joinedMe) &&
       currentPlayer?.id === joinedMe.id &&
       !joinedMe.requiresGemReturn;
+    const liveMobileInspectCard =
+      inspectCard && joinedMe
+        ? resolveLiveInspectCard(gameState, joinedMe, inspectCard)
+        : null;
 
     if (!joinedMe) {
       const targetCode = normalizeClientRoomCode(joinRoomInput || partyRoomCode);
@@ -3085,14 +3090,14 @@ export default function App() {
         )}
 
         {/* Reuse Card Action Modal on Mobile */}
-        {inspectCard && joinedMe && (
+        {inspectCard && joinedMe && liveMobileInspectCard && (
           <CardActionModal
-            card={inspectCard.card}
+            card={liveMobileInspectCard}
             fromReserved={inspectCard.fromReserved}
             player={joinedMe}
             canAct={mobileIsMyTurn}
-            onBuy={() => handleBuyCard(inspectCard.card)}
-            onReserve={() => handleReserveCard(inspectCard.card)}
+            onBuy={() => handleBuyCard(liveMobileInspectCard)}
+            onReserve={() => handleReserveCard(liveMobileInspectCard)}
             onClose={() => setInspectCard(null)}
           />
         )}
@@ -3191,6 +3196,10 @@ export default function App() {
     ? Object.values(dockMerchant.gems || {}).reduce((a, b) => a + b, 0)
     : 0;
   const dockIsCurrent = dockMerchant && currentPlayer?.id === dockMerchant.id;
+  const tabletopModalPlayer = humanPlayer || dockMerchant;
+  const liveTabletopInspectCard = inspectCard
+    ? resolveLiveInspectCard(gameState, tabletopModalPlayer, inspectCard)
+    : null;
 
   return (
     <div
@@ -4040,14 +4049,14 @@ export default function App() {
       })()}
 
       {/* CARD DETAIL / ACTION MODAL */}
-      {inspectCard && (
+      {inspectCard && liveTabletopInspectCard && (
         <CardActionModal
-          card={inspectCard.card}
+          card={liveTabletopInspectCard}
           fromReserved={inspectCard.fromReserved}
-          player={humanPlayer || dockMerchant}
+          player={tabletopModalPlayer}
           canAct={interactiveBoard}
-          onBuy={() => handleBuyCard(inspectCard.card)}
-          onReserve={() => handleReserveCard(inspectCard.card)}
+          onBuy={() => handleBuyCard(liveTabletopInspectCard)}
+          onReserve={() => handleReserveCard(liveTabletopInspectCard)}
           onClose={() => setInspectCard(null)}
         />
       )}

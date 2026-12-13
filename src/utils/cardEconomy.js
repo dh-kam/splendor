@@ -9,23 +9,11 @@ export const EMPTY_RETURN_SELECTION = {
   gold: 0,
 };
 
-export function canAffordCard(player, card) {
-  if (!player || !card || card.id === 'secret') return false;
-  let goldNeeded = 0;
-  for (const color of GEM_COLORS) {
-    const cost = card.cost?.[color] || 0;
-    const discount = player.discounts?.[color] || 0;
-    const net = Math.max(0, cost - discount);
-    const held = player.gems?.[color] || 0;
-    if (held < net) {
-      goldNeeded += net - held;
-    }
-  }
-  return (player.gems?.gold || 0) >= goldNeeded;
-}
-
 export function getCardPaymentBreakdown(player, card) {
-  if (!player || !card) return { items: [], goldNeeded: 0, affordable: false };
+  const gemsToPay = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
+  if (!player || !card || card.id === 'secret') {
+    return { items: [], goldNeeded: 0, affordable: false, gemsToPay };
+  }
   const items = [];
   let goldNeeded = 0;
   for (const color of GEM_COLORS) {
@@ -34,10 +22,34 @@ export function getCardPaymentBreakdown(player, card) {
     const discount = player.discounts?.[color] || 0;
     const net = Math.max(0, raw - discount);
     const held = player.gems?.[color] || 0;
+    const paid = Math.min(held, net);
     const shortfall = Math.max(0, net - held);
+    gemsToPay[color] = paid;
     goldNeeded += shortfall;
-    items.push({ color, raw, discount, net, held, shortfall });
+    items.push({ color, raw, discount, net, held, paid, shortfall });
   }
+  gemsToPay.gold = goldNeeded;
   const affordable = (player.gems?.gold || 0) >= goldNeeded;
-  return { items, goldNeeded, affordable };
+  return { items, goldNeeded, affordable, gemsToPay };
+}
+
+export function canAffordCard(player, card) {
+  return getCardPaymentBreakdown(player, card).affordable;
+}
+
+export function resolveLiveInspectCard(gameState, player, inspectCard) {
+  const fallback = inspectCard?.card || null;
+  if (!fallback || !fallback.id) return fallback;
+  if (inspectCard.fromReserved) {
+    const liveReserved = (player?.reserved || []).find((c) => c && c.id === fallback.id);
+    return liveReserved || fallback;
+  }
+  const board = gameState?.board;
+  if (board) {
+    for (const tier of [1, 2, 3]) {
+      const liveBoardCard = (board[tier] || []).find((c) => c && c.id === fallback.id);
+      if (liveBoardCard) return liveBoardCard;
+    }
+  }
+  return fallback;
 }

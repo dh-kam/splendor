@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SplendorGame } from './game.js';
+import { SplendorGame, calculateCardPayment } from './game.js';
 import { LEVEL_1_CARDS, LEVEL_2_CARDS, LEVEL_3_CARDS, NOBLES } from './cards.js';
 
 test('sets up gem bank and nobles according to player count', () => {
@@ -223,3 +223,134 @@ test('official Splendor deck has 90 unique cards (40/30/20) and balanced Tier 3 
   }
   assert.deepEqual(colorFreq, { white: 5, blue: 5, green: 5, red: 5, black: 5 });
 });
+
+test('reserveCard preserves exact card cost before and after reserving and allows purchase with cost-color discount + gems', () => {
+  const game = new SplendorGame();
+  game.addPlayer('p1', 'Lorenzo');
+  game.addPlayer('p2', 'Cosimo');
+  game.start();
+
+  // Place a Tier 1 Sapphire card whose actual cost is Ruby 3
+  const originalCard = {
+    id: 'test_sapphire_ruby3',
+    level: 1,
+    color: 'blue',
+    points: 0,
+    cost: { red: 3 },
+  };
+  game.board[1][0] = originalCard;
+
+  const reserveRes = game.reserveCard('p1', 'test_sapphire_ruby3', null);
+  assert.equal(reserveRes.success, true);
+  assert.deepEqual(reserveRes.action.card.cost, { red: 3 });
+
+  // Mutating original card object externally must never corrupt reserved card cost
+  originalCard.cost.red = 0;
+  originalCard.cost.blue = 3;
+
+  const reserved = game.players[0].reserved.find((c) => c.id === 'test_sapphire_ruby3');
+  assert.ok(reserved);
+  assert.equal(reserved.color, 'blue');
+  assert.deepEqual(reserved.cost, { red: 3 });
+
+  // Advance turn back to p1
+  assert.equal(game.takeThreeGems('p2', ['white', 'blue', 'green']).success, true);
+
+  // p1 has Ruby permanent discount 1 + Ruby gems 2 (0 Sapphire gems, 0 Gold)
+  const p1 = game.players[0];
+  p1.discounts = { white: 0, blue: 0, green: 0, red: 1, black: 0 };
+  p1.gems = { white: 0, blue: 0, green: 0, red: 2, black: 0, gold: 0 };
+  const bankRedBefore = game.gems.red;
+
+  const payment = calculateCardPayment(p1, reserved);
+  assert.equal(payment.affordable, true);
+  assert.deepEqual(payment.gemsToPay, { white: 0, blue: 0, green: 0, red: 2, black: 0, gold: 0 });
+
+  const buyRes = game.buyCard('p1', 'test_sapphire_ruby3');
+  assert.equal(buyRes.success, true);
+  assert.equal(buyRes.action.fromReserved, true);
+  assert.deepEqual(buyRes.action.gemsPaid, { white: 0, blue: 0, green: 0, red: 2, black: 0, gold: 0 });
+  assert.deepEqual(p1.gems, { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 });
+  assert.equal(game.gems.red, bankRedBefore + 2);
+  assert.equal(p1.discounts.blue, 1);
+  assert.equal(p1.reserved.length, 0);
+});
+
+test('buyCard deducts actual cost color gems plus gold shortfall, never bonus color gems', () => {
+  const game = new SplendorGame();
+  game.addPlayer('p1', 'Lorenzo');
+  game.addPlayer('p2', 'Cosimo');
+  game.start();
+
+  // Tier 1 Diamond (white) bonus card costing Emerald (green) 3
+  game.board[1][0] = {
+    id: 'test_diamond_emerald3',
+    level: 1,
+    color: 'white',
+    points: 0,
+    cost: { green: 3 },
+  };
+
+  const p1 = game.players[0];
+  p1.discounts = { white: 0, blue: 0, green: 0, red: 0, black: 0 };
+  p1.gems = { white: 2, blue: 2, green: 2, red: 0, black: 0, gold: 1 };
+  const bankBefore = { ...game.gems };
+
+  const buyRes = game.buyCard('p1', 'test_diamond_emerald3');
+  assert.equal(buyRes.success, true);
+  assert.deepEqual(buyRes.action.gemsPaid, {
+    white: 0,
+    blue: 0,
+    green: 2,
+    red: 0,
+    black: 0,
+    gold: 1,
+  });
+  // Emerald 2 + Gold 1 deducted; Diamond 2 & Sapphire 2 untouched
+  assert.deepEqual(p1.gems, {
+    white: 2,
+    blue: 2,
+    green: 0,
+    red: 0,
+    black: 0,
+    gold: 0,
+  });
+  assert.equal(game.gems.green, bankBefore.green + 2);
+  assert.equal(game.gems.gold, bankBefore.gold + 1);
+  assert.equal(game.gems.white, bankBefore.white);
+  assert.equal(p1.discounts.white, 1);
+
+  // Second check: permanent discount + partial cost gems + gold shortfall on mismatched bonus color
+  assert.equal(game.takeThreeGems('p2', ['white', 'blue', 'black']).success, true);
+  game.board[1][1] = {
+    id: 'test_onyx_ruby3_blue2',
+    level: 1,
+    color: 'black',
+    points: 0,
+    cost: { red: 3, blue: 2 },
+  };
+  p1.discounts = { white: 1, blue: 1, green: 0, red: 1, black: 2 };
+  p1.gems = { white: 0, blue: 1, green: 0, red: 1, black: 3, gold: 1 };
+
+  const buyRes2 = game.buyCard('p1', 'test_onyx_ruby3_blue2');
+  assert.equal(buyRes2.success, true);
+  // Net cost: red 3-1=2 (paid 1 red + 1 gold), blue 2-1=1 (paid 1 blue); black gems (bonus color) untouched
+  assert.deepEqual(buyRes2.action.gemsPaid, {
+    white: 0,
+    blue: 1,
+    green: 0,
+    red: 1,
+    black: 0,
+    gold: 1,
+  });
+  assert.deepEqual(p1.gems, {
+    white: 0,
+    blue: 0,
+    green: 0,
+    red: 0,
+    black: 3,
+    gold: 0,
+  });
+  assert.equal(p1.discounts.black, 3);
+});
+

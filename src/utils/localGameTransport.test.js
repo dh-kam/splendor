@@ -91,3 +91,37 @@ test('createLocalGameSocket runs full Solo PvE sandbox lifecycle and AI turns wi
     sock.destroy();
   }
 });
+
+test('localGameTransport preserves exact card cost across reserve-card state snapshots', () => {
+  const sock = createLocalGameSocket({ aiDelayMs: 5000 });
+  const states = [];
+  sock.on('state-update', (st) => states.push(st));
+
+  try {
+    sock.emit('start-sandbox', {
+      roomId: 'test_local_cost_preserve',
+      mode: 'pve',
+      count: 2,
+      playerId: 'human_1',
+      playerName: '베네치아 상인',
+    });
+
+    const initial = states[states.length - 1];
+    const targetCard = initial.board[1][0];
+    const expectedCost = { ...targetCard.cost };
+
+    // Simulate accidental client-side mutation of the previous snapshot's cost object
+    targetCard.cost[targetCard.color] = 99;
+
+    sock.emit('reserve-card', { playerId: 'human_1', cardId: targetCard.id, tier: null });
+    const afterReserve = states[states.length - 1];
+    const reservedCard = afterReserve.players[0].reserved.find((c) => c.id === targetCard.id);
+
+    assert.ok(reservedCard);
+    assert.equal(reservedCard.color, targetCard.color);
+    assert.deepEqual(reservedCard.cost, expectedCost);
+  } finally {
+    sock.destroy();
+  }
+});
+

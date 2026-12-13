@@ -1,18 +1,10 @@
 // Pure decision & execution engine for AI turns and 30-second turn-timeout auto-moves
+import { calculateCardPayment } from './game.js';
 
 const GEM_COLORS = ['white', 'blue', 'green', 'red', 'black'];
 
 export function canPlayerAfford(player, card) {
-  let goldNeeded = 0;
-  for (const color of GEM_COLORS) {
-    const cost = card.cost?.[color] || 0;
-    const discount = player.discounts?.[color] || 0;
-    const net = Math.max(0, cost - discount);
-    if ((player.gems?.[color] || 0) < net) {
-      goldNeeded += net - (player.gems?.[color] || 0);
-    }
-  }
-  return (player.gems?.gold || 0) >= goldNeeded;
+  return calculateCardPayment(player, card).affordable;
 }
 
 export function getMissingGemsCount(player, card) {

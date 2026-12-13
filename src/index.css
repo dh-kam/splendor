@@ -9397,7 +9397,7 @@ button.dock-turn-status.is-auto-trigger:hover {
   width: 100%;
   max-width: 1060px;
   display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
   gap: 20px;
   z-index: 5;
 }
@@ -9405,12 +9405,16 @@ button.dock-turn-status.is-auto-trigger:hover {
 .mcp-setup-card {
   gap: 14px;
   justify-content: space-between;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .mcp-setup-card-head {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .mcp-setup-card-head h3 {
@@ -9436,16 +9440,19 @@ button.dock-turn-status.is-auto-trigger:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .mcp-builder-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 7px 9px;
   border-radius: 9px;
   background: rgba(16, 8, 20, 0.7);
   border: 1px solid rgba(226, 189, 109, 0.25);
+  min-width: 0;
 }
 
 .mcp-seat-idx {
@@ -10204,6 +10211,30 @@ button.dock-turn-status.is-auto-trigger:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .mcp-setup-card,
+  .mcp-setup-card-head,
+  .mcp-builder-seats,
+  .mcp-builder-row,
+  .mcp-timeout-block,
+  .mcp-feature-summary {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .mcp-setup-card .local-card-icon-row {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .mcp-setup-card .local-cap-badge {
+    white-space: normal;
+    max-width: 100%;
+    line-height: 1.32;
+    overflow-wrap: anywhere;
+  }
+
   .replay-match-list {
     border-right: none;
     border-bottom: 1px solid rgba(226, 189, 109, 0.24);
@@ -10219,6 +10250,78 @@ button.dock-turn-status.is-auto-trigger:hover {
 
   .mcp-builder-row {
     flex-wrap: wrap;
+  }
+
+  .mcp-seat-type-group {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 680px) {
+  .mcp-setup-grid {
+    gap: 12px;
+  }
+
+  .mcp-setup-card {
+    padding: 16px 12px;
+    gap: 12px;
+  }
+
+  .mcp-setup-card-head p {
+    font-size: 0.82rem;
+    line-height: 1.48;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+
+  .mcp-builder-row {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .mcp-builder-row .mcp-seat-idx {
+    order: 1;
+  }
+
+  .mcp-builder-row .mcp-seat-name-input {
+    order: 2;
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+  }
+
+  .mcp-builder-row .mcp-seat-remove-btn {
+    order: 3;
+  }
+
+  .mcp-builder-row .mcp-seat-type-group {
+    order: 4;
+    flex: 1 0 100%;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .mcp-builder-row .mcp-type-btn {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    padding: 6px 6px;
+    font-size: 0.74rem;
+  }
+
+  .mcp-timeout-options .mcp-type-btn {
+    padding: 7px 4px;
+    font-size: 0.74rem;
+  }
+
+  .mcp-feature-summary {
+    font-size: 0.76rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 }
 

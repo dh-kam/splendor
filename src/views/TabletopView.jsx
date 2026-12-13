@@ -38,7 +38,7 @@ import { McpConnectDrawer } from '../components/McpConnectDrawer';
 import { ReplayModal } from '../components/ReplayModal';
 import { GEM_META, GEM_COLORS, STEAM_TOKEN_ORDER, getPlayerPortrait } from '../utils/gemMeta';
 import { getSoundTheme } from '../utils/soundThemes';
-import { canAffordCard } from '../utils/cardEconomy';
+import { canAffordCard, resolveLiveInspectCard } from '../utils/cardEconomy';
 
 export function TabletopView({
   viewMode,
@@ -712,17 +712,22 @@ export function TabletopView({
       </footer>
 
       {/* CARD DETAIL / ACTION MODAL */}
-      {inspectCard && (
-        <CardActionModal
-          card={inspectCard.card}
-          fromReserved={inspectCard.fromReserved}
-          player={humanPlayer || dockMerchant}
-          canAct={interactiveBoard}
-          onBuy={() => onBuyCard(inspectCard.card)}
-          onReserve={() => onReserveCard(inspectCard.card)}
-          onClose={() => setInspectCard(null)}
-        />
-      )}
+      {inspectCard && (() => {
+        const modalPlayer = humanPlayer || dockMerchant;
+        const liveCard = resolveLiveInspectCard(gameState, modalPlayer, inspectCard);
+        if (!liveCard) return null;
+        return (
+          <CardActionModal
+            card={liveCard}
+            fromReserved={inspectCard.fromReserved}
+            player={modalPlayer}
+            canAct={interactiveBoard}
+            onBuy={() => onBuyCard(liveCard)}
+            onReserve={() => onReserveCard(liveCard)}
+            onClose={() => setInspectCard(null)}
+          />
+        );
+      })()}
 
       {/* EXCESS GEM RETURN MODAL (>10 TOKENS) */}
       {mustReturnGems && humanPlayer && (
