@@ -213,6 +213,14 @@ export function initAudioUnlock() {
     if (event?.target?.closest?.('[data-bgm-toggle="true"], [data-popover-bgm-toggle="true"]')) {
       return;
     }
+    // Never trigger a React BGM state re-render mid-press on the Start Game button;
+    // launchSandboxGame unlocks audio directly when the press completes.
+    if (
+      (event?.type === 'pointerdown' || event?.type === 'mousedown') &&
+      event?.target?.closest?.('[data-start="true"]')
+    ) {
+      return;
+    }
     if (event?.type === 'keydown' && (event.key === 'b' || event.key === 'B')) {
       return;
     }

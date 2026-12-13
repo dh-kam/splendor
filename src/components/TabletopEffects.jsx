@@ -195,7 +195,12 @@ export const VelvetAmbience = memo(function VelvetAmbience({ variant = 'tabletop
  * Keyed per second so every numeral (10 -> 1) slams in with kinetic weight,
  * shockwave ring, and golden-crimson ember sparks without blocking tabletop clicks.
  */
-export function TurnCountdownSlamOverlay({ secondsLeft, lifted = false, autoMode = false }) {
+export function TurnCountdownSlamOverlay({
+  secondsLeft,
+  lifted = false,
+  autoMode = false,
+  onCancelAutoMode = null,
+}) {
   if (secondsLeft === null || secondsLeft === undefined || secondsLeft > 10 || secondsLeft <= 0) {
     return null;
   }
@@ -203,11 +208,41 @@ export function TurnCountdownSlamOverlay({ secondsLeft, lifted = false, autoMode
   const isCritical = secondsLeft <= 5;
   const caption = autoMode
     ? isCritical
-      ? 'AUTO 곧 자동 선택!'
+      ? 'AUTO 곧 자동 선택! (터치 해제)'
       : 'AUTO · 터치 시 해제'
     : isCritical
       ? '곧 자동 선택!'
       : '턴 종료 임박';
+
+  const canClickCancel = Boolean(autoMode && typeof onCancelAutoMode === 'function');
+  const coreInner = (
+    <>
+      <span className="fx-slam-shockwave" aria-hidden="true" />
+      <span className="fx-slam-shockwave is-outer" aria-hidden="true" />
+      {SLAM_SPARKS.map((sp, idx) => {
+        const rad = (sp.angle * Math.PI) / 180;
+        const tx = Math.round(Math.cos(rad) * sp.dist);
+        const ty = Math.round(Math.sin(rad) * sp.dist);
+        return (
+          <span
+            key={idx}
+            className="fx-slam-spark"
+            aria-hidden="true"
+            style={{
+              width: `${sp.size}px`,
+              height: `${sp.size}px`,
+              marginLeft: `${-sp.size / 2}px`,
+              marginTop: `${-sp.size / 2}px`,
+              '--tx': `${tx}px`,
+              '--ty': `${ty}px`,
+            }}
+          />
+        );
+      })}
+      <span key={secondsLeft} className="fx-countdown-slam-num numeric">{secondsLeft}</span>
+      <span className="fx-countdown-slam-caption">{caption}</span>
+    </>
+  );
 
   return (
     <div
@@ -217,32 +252,25 @@ export function TurnCountdownSlamOverlay({ secondsLeft, lifted = false, autoMode
       data-countdown-slam={secondsLeft}
       data-countdown-auto={autoMode ? 'true' : 'false'}
     >
-      <div key={secondsLeft} className={`fx-countdown-slam-core ${isCritical ? 'is-critical' : ''} ${autoMode ? 'is-auto-mode' : ''}`}>
-        <span className="fx-slam-shockwave" aria-hidden="true" />
-        <span className="fx-slam-shockwave is-outer" aria-hidden="true" />
-        {SLAM_SPARKS.map((sp, idx) => {
-          const rad = (sp.angle * Math.PI) / 180;
-          const tx = Math.round(Math.cos(rad) * sp.dist);
-          const ty = Math.round(Math.sin(rad) * sp.dist);
-          return (
-            <span
-              key={idx}
-              className="fx-slam-spark"
-              aria-hidden="true"
-              style={{
-                width: `${sp.size}px`,
-                height: `${sp.size}px`,
-                marginLeft: `${-sp.size / 2}px`,
-                marginTop: `${-sp.size / 2}px`,
-                '--tx': `${tx}px`,
-                '--ty': `${ty}px`,
-              }}
-            />
-          );
-        })}
-        <span className="fx-countdown-slam-num numeric">{secondsLeft}</span>
-        <span className="fx-countdown-slam-caption">{caption}</span>
-      </div>
+      {canClickCancel ? (
+        <button
+          type="button"
+          className={`fx-countdown-slam-core is-clickable-auto ${isCritical ? 'is-critical' : ''} is-auto-mode`}
+          onClick={onCancelAutoMode}
+          data-countdown-auto-cancel="true"
+          title="클릭하여 AUTO 모드 해제"
+          aria-label={`AUTO 모드 남은 시간 ${secondsLeft}초, 클릭하여 AUTO 모드 해제`}
+        >
+          {coreInner}
+        </button>
+      ) : (
+        <div
+          key={secondsLeft}
+          className={`fx-countdown-slam-core ${isCritical ? 'is-critical' : ''} ${autoMode ? 'is-auto-mode' : ''}`}
+        >
+          {coreInner}
+        </div>
+      )}
     </div>
   );
 }
@@ -321,7 +349,75 @@ export function PortraitTurnBanner({ turnSequence, urgent = false }) {
  * a player concludes their turn and passes initiative to the next merchant.
  * Non-blocking (pointer-events: none) and compositor-only so gameplay stays instant.
  */
-function TurnTransitionFlourish({ transition }) {
+export function TurnTransitionCrest({ transition }) {
+  if (!transition || transition.hideCrest) return null;
+
+  const isSelf = Boolean(transition.isSelf);
+  const titleText = isSelf ? '당신의 차례' : `${transition.toName}의 차례`;
+  const hasHandoff =
+    Boolean(transition.fromName) &&
+    Boolean(transition.toName) &&
+    transition.fromName !== transition.toName;
+
+  return (
+    <div
+      key={transition.id}
+      className={`fx-turn-transition-crest ${isSelf ? 'is-self' : 'is-opponent'}`}
+      role="status"
+      aria-live="polite"
+      aria-label={hasHandoff ? `${transition.fromName} 턴 종료, ${titleText}` : titleText}
+      data-turn-transition-crest="true"
+      data-is-self={isSelf ? 'true' : 'false'}
+    >
+      <div className="fx-turn-transition-rule is-left" aria-hidden="true" />
+      <svg
+        className="fx-turn-transition-filigree is-left"
+        viewBox="0 0 46 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M44 8C36 8 32.5 2.5 24.5 2.5C19.5 2.5 16.5 5.4 16.5 8C16.5 10.6 19.2 12.2 21.8 11.4C24 10.7 24.4 8.2 22.8 7"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+        />
+        <path d="M12 8L2 8" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.65" />
+        <path d="M10.5 8L13.5 5L16.5 8L13.5 11Z" fill="currentColor" />
+      </svg>
+
+      <div className="fx-turn-transition-copy">
+        {hasHandoff && (
+          <span className="fx-turn-transition-handoff">
+            <span>{transition.fromName}</span>
+            <span className="fx-turn-transition-arrow" aria-hidden="true">→</span>
+            <span>{transition.toName}</span>
+          </span>
+        )}
+        <span className="fx-turn-transition-title">{titleText}</span>
+      </div>
+
+      <svg
+        className="fx-turn-transition-filigree is-right"
+        viewBox="0 0 46 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M2 8C10 8 13.5 2.5 21.5 2.5C26.5 2.5 29.5 5.4 29.5 8C29.5 10.6 26.8 12.2 24.2 11.4C22 10.7 21.6 8.2 23.2 7"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+        />
+        <path d="M34 8L44 8" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.65" />
+        <path d="M29.5 8L32.5 5L35.5 8L32.5 11Z" fill="currentColor" />
+      </svg>
+      <div className="fx-turn-transition-rule is-right" aria-hidden="true" />
+    </div>
+  );
+}
+
+function TurnTransitionFlourish({ transition, showCrest = true }) {
   if (!transition) return null;
 
   const isSelf = Boolean(transition.isSelf);
@@ -335,9 +431,10 @@ function TurnTransitionFlourish({ transition }) {
     <div
       key={transition.id}
       className={`fx-turn-transition ${isSelf ? 'is-self' : 'is-opponent'}`}
-      role="status"
-      aria-live="polite"
-      aria-label={hasHandoff ? `${transition.fromName} 턴 종료, ${titleText}` : titleText}
+      role={showCrest ? 'status' : undefined}
+      aria-live={showCrest ? 'polite' : undefined}
+      aria-hidden={showCrest ? undefined : 'true'}
+      aria-label={showCrest ? (hasHandoff ? `${transition.fromName} 턴 종료, ${titleText}` : titleText) : undefined}
       data-turn-transition="true"
       data-from-player={transition.fromId || ''}
       data-to-player={transition.toId || ''}
@@ -347,55 +444,8 @@ function TurnTransitionFlourish({ transition }) {
       <div className="fx-turn-transition-veil" aria-hidden="true" />
       <div className="fx-turn-transition-sheen" aria-hidden="true" />
 
-      {/* Layer 2: Gilded filigree flourish crest (suppressed during overlapping Noble Visit) */}
-      {!transition.hideCrest && (
-        <div className="fx-turn-transition-crest">
-          <div className="fx-turn-transition-rule is-left" aria-hidden="true" />
-          <svg
-            className="fx-turn-transition-filigree is-left"
-            viewBox="0 0 46 16"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M44 8C36 8 32.5 2.5 24.5 2.5C19.5 2.5 16.5 5.4 16.5 8C16.5 10.6 19.2 12.2 21.8 11.4C24 10.7 24.4 8.2 22.8 7"
-              stroke="currentColor"
-              strokeWidth="1.35"
-              strokeLinecap="round"
-            />
-            <path d="M12 8L2 8" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.65" />
-            <path d="M10.5 8L13.5 5L16.5 8L13.5 11Z" fill="currentColor" />
-          </svg>
-
-          <div className="fx-turn-transition-copy">
-            {hasHandoff && (
-              <span className="fx-turn-transition-handoff">
-                <span>{transition.fromName}</span>
-                <span className="fx-turn-transition-arrow" aria-hidden="true">→</span>
-                <span>{transition.toName}</span>
-              </span>
-            )}
-            <span className="fx-turn-transition-title">{titleText}</span>
-          </div>
-
-          <svg
-            className="fx-turn-transition-filigree is-right"
-            viewBox="0 0 46 16"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M2 8C10 8 13.5 2.5 21.5 2.5C26.5 2.5 29.5 5.4 29.5 8C29.5 10.6 26.8 12.2 24.2 11.4C22 10.7 21.6 8.2 23.2 7"
-              stroke="currentColor"
-              strokeWidth="1.35"
-              strokeLinecap="round"
-            />
-            <path d="M34 8L44 8" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.65" />
-            <path d="M29.5 8L32.5 5L35.5 8L32.5 11Z" fill="currentColor" />
-          </svg>
-          <div className="fx-turn-transition-rule is-right" aria-hidden="true" />
-        </div>
-      )}
+      {/* Layer 2: Gilded filigree flourish crest (when not delegated to .tabletop-notice-lane) */}
+      {showCrest && !transition.hideCrest && <TurnTransitionCrest transition={transition} />}
     </div>
   );
 }
@@ -407,11 +457,12 @@ export function TabletopEffectsLayer({
   scorePops,
   banner,
   turnTransition = null,
+  showTurnCrest = true,
 }) {
   return (
     <div className="tabletop-fx-layer">
       {/* 0. Subtle Turn-Conclusion Screen Fade & Gilded Filigree Flourish */}
-      <TurnTransitionFlourish transition={turnTransition} />
+      <TurnTransitionFlourish transition={turnTransition} showCrest={showTurnCrest} />
 
       {/* 1. Flying 3D Poker Chips with Trailing Magic Starlight Dust */}
       {flyingChips.map((chip) => {
@@ -447,7 +498,7 @@ export function TabletopEffectsLayer({
             >
               <div className={`fx-flying-chip-disc chip-${chip.color}`}>
                 <div className="fx-flying-chip-face">
-                  <FacetedGemSvg color={chip.color} size={24} />
+                  <FacetedGemSvg color={chip.color} size={16} />
                 </div>
               </div>
             </div>

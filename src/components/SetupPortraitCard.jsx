@@ -18,6 +18,11 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
   playerName,
   onPlayerNameChange,
   onRemoveSeat,
+  assignedProfileId = 'builtin-guild',
+  verifiedProfiles = [],
+  hasVerifiedGemini = false,
+  onAssignProfile,
+  onOpenAgentSettings,
 }) {
   const videoRef = useRef(null);
   const completedRef = useRef(false);
@@ -143,9 +148,19 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
     }
   };
 
+  const assignedProfile = !seat.isHuman
+    ? verifiedProfiles.find((p) => p.id === assignedProfileId) || null
+    : null;
+  const isGeminiAssigned = assignedProfile?.provider === 'gemini';
+  const displayRole = seat.isHuman
+    ? seat.role
+    : isGeminiAssigned
+      ? 'Gemini AI'
+      : seat.role;
+
   return (
     <div
-      className={`setup-seat-card ${seat.isHuman ? 'is-human' : ''} ${isSpotlight ? 'is-spotlight' : ''}`}
+      className={`setup-seat-card ${seat.isHuman ? 'is-human' : ''} ${isGeminiAssigned ? 'is-gemini-seat' : ''} ${isSpotlight ? 'is-spotlight' : ''}`}
       style={{
         '--card-stagger': `${seatIndex * 0.9}s`,
         '--portrait-pos': seat.portraitPos || '50% 24%',
@@ -192,7 +207,7 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
         )}
 
         <span className="setup-portrait-candlelight" aria-hidden="true" />
-        <span className="setup-seat-role">{seat.role}</span>
+        <span className="setup-seat-role">{displayRole}</span>
 
         {onRemoveSeat && (
           <button
@@ -220,8 +235,39 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
           />
         ) : (
           <>
-            <span className="setup-seat-name">{seat.name}</span>
-            <span className="setup-seat-sub">르네상스 길드 AI</span>
+            <span className="setup-seat-name">
+              {isGeminiAssigned ? assignedProfile.name : seat.name}
+            </span>
+            {onAssignProfile ? (
+              <div className="setup-seat-assign-row">
+                <select
+                  className="setup-seat-controller-select"
+                  data-testid={`seat-controller-select-${seatIndex}`}
+                  aria-label={`${seat.name} 좌석 AI 도구 할당`}
+                  value={assignedProfile ? assignedProfile.id : 'builtin-guild'}
+                  onChange={(e) => {
+                    if (e.target.value === '__open_settings__') {
+                      onOpenAgentSettings?.();
+                      return;
+                    }
+                    onAssignProfile(seatIndex, e.target.value);
+                  }}
+                >
+                  {verifiedProfiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      ✓ {p.name}{p.provider === 'gemini' ? ` (${p.model})` : ' (내장)'}
+                    </option>
+                  ))}
+                  {!hasVerifiedGemini && (
+                    <option value="__open_settings__">
+                      + AI 설정에서 Gemini 검증하기...
+                    </option>
+                  )}
+                </select>
+              </div>
+            ) : (
+              <span className="setup-seat-sub">르네상스 길드 AI</span>
+            )}
           </>
         )}
       </div>

@@ -3,9 +3,24 @@ import portraitAiLorenzo from '../assets/images/portrait_ai_lorenzo_179551397487
 import portraitAiBeatrice from '../assets/images/portrait_ai_beatrice_1795513975429.jpg';
 import portraitAiCosimo from '../assets/images/portrait_ai_cosimo_1795513976101.jpg';
 import portraitNobleEmperor from '../assets/images/portrait_noble_emperor_1795513973761.jpg';
+import portraitNobleDuchess from '../assets/images/portrait_noble_duchess.jpg';
 import cardBackTier1 from '../assets/images/card_back_tier1_1795516577384.jpg';
 import cardBackTier2 from '../assets/images/card_back_tier2_1795516578799.jpg';
 import cardBackTier3 from '../assets/images/card_back_tier3_1795516579159.jpg';
+import {
+  resolveNoblePortraitKey,
+  resolveNoblePortraitCandidateKeys,
+} from './noblePortraits';
+
+export const PUBLIC_BASE =
+  typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+    ? import.meta.env.BASE_URL
+    : '/';
+
+export function pub(relativePath) {
+  const clean = String(relativePath || '').replace(/^\/+/, '');
+  return `${PUBLIC_BASE}${clean}`;
+}
 
 export const GEM_META = {
   white: { label: '다이아몬드', short: '다이아', en: 'Diamond' },
@@ -21,16 +36,13 @@ export const STEAM_TOKEN_ORDER = ['gold', 'black', 'red', 'green', 'blue', 'whit
 export const GEM_COLORS = ['white', 'blue', 'green', 'red', 'black'];
 export const ALL_GEM_COLORS = ['white', 'blue', 'green', 'red', 'black', 'gold'];
 
-const PUBLIC_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
-const pub = (relPath) => `${PUBLIC_BASE}${relPath.replace(/^\/+/, '')}`;
-
 export const PORTRAITS = {
   player: portraitMerchantPlayer,
   lorenzo: portraitAiLorenzo,
   beatrice: portraitAiBeatrice,
   cosimo: portraitAiCosimo,
   emperor: portraitNobleEmperor,
-  duchess: pub('images/noble.jpg'),
+  duchess: portraitNobleDuchess,
 };
 
 const PLAYER_PORTRAIT_CYCLE = [
@@ -40,13 +52,25 @@ const PLAYER_PORTRAIT_CYCLE = [
   portraitAiCosimo,
 ];
 
-const NOBLE_PORTRAIT_CYCLE = [
-  pub('images/noble.jpg'),
-  portraitNobleEmperor,
-  portraitAiBeatrice,
-  portraitAiCosimo,
-  portraitAiLorenzo,
-];
+const PRELOADED_PORTRAIT_REFS = [];
+let portraitsPreloaded = false;
+
+export function preloadTabletopPortraits() {
+  if (portraitsPreloaded || typeof window === 'undefined' || typeof Image === 'undefined') {
+    return;
+  }
+  portraitsPreloaded = true;
+  const urls = Array.from(new Set(Object.values(PORTRAITS).filter(Boolean)));
+  for (const url of urls) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    if (typeof img.decode === 'function') {
+      img.decode().catch(() => {});
+    }
+    PRELOADED_PORTRAIT_REFS.push(img);
+  }
+}
 
 export function getPlayerPortrait(player, index = 0) {
   if (!player) return portraitMerchantPlayer;
@@ -54,16 +78,21 @@ export function getPlayerPortrait(player, index = 0) {
   if (player.name?.includes('로렌초') || player.id === 'sandbox_ai1') return portraitAiLorenzo;
   if (player.name?.includes('베아트리체') || player.id === 'sandbox_ai2') return portraitAiBeatrice;
   if (player.name?.includes('코시모') || player.id === 'sandbox_ai3') return portraitAiCosimo;
-  return PLAYER_PORTRAIT_CYCLE[index % PLAYER_PORTRAIT_CYCLE.length];
+  const safeIndex = typeof index === 'number' && Number.isFinite(index)
+    ? ((Math.trunc(index) % PLAYER_PORTRAIT_CYCLE.length) + PLAYER_PORTRAIT_CYCLE.length) % PLAYER_PORTRAIT_CYCLE.length
+    : 0;
+  return PLAYER_PORTRAIT_CYCLE[safeIndex];
 }
 
 export function getNoblePortrait(noble, index = 0) {
-  // Always use the noble's visible table index first so all 4-5 nobles on screen are visually distinct
-  if (typeof index === 'number' && index >= 0) {
-    return NOBLE_PORTRAIT_CYCLE[index % NOBLE_PORTRAIT_CYCLE.length];
-  }
-  const numeric = parseInt(String(noble?.id || '0').replace(/\D/g, ''), 10);
-  return NOBLE_PORTRAIT_CYCLE[(Number.isFinite(numeric) ? numeric : 0) % NOBLE_PORTRAIT_CYCLE.length];
+  const key = resolveNoblePortraitKey(noble, index);
+  return PORTRAITS[key] || portraitNobleDuchess;
+}
+
+export function getNoblePortraitCandidates(noble, index = 0) {
+  const keys = resolveNoblePortraitCandidateKeys(noble, index);
+  const urls = keys.map((key) => PORTRAITS[key]).filter(Boolean);
+  return Array.from(new Set(urls));
 }
 
 const CARD_ART_MAP = {

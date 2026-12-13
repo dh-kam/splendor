@@ -55,6 +55,9 @@ function combinations(arr, k) {
  */
 export function getRemainingTurnMs(game, now = Date.now()) {
   if (!game || game.status !== 'playing') return null;
+  if (game.turnClockPaused && typeof game.turnPausedRemainingMs === 'number') {
+    return Math.max(0, game.turnPausedRemainingMs);
+  }
   if (game.turnDeadlineAt == null) return null; // unlimited agent turn clock
   return Math.max(0, game.turnDeadlineAt - now);
 }

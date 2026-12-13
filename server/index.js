@@ -210,6 +210,11 @@ export function createSplendorServer({
       agentTurnDurationMs: game.agentTurnDurationMs ?? 60000,
       turnStartedAt: game.turnStartedAt,
       turnDeadlineAt: game.turnDeadlineAt,
+      turnClockPaused: Boolean(game.turnClockPaused),
+      turnPausedRemainingMs:
+        game.turnClockPaused && typeof game.turnPausedRemainingMs === 'number'
+          ? game.turnPausedRemainingMs
+          : null,
       serverNow: Date.now(),
       nobles: game.nobles,
       board: game.board,
@@ -485,8 +490,8 @@ export function createSplendorServer({
       roomManager.clearAiTimer(room);
     }
 
-    // 2. Schedule authoritative turn deadline (skipped when unlimited: turnDeadlineAt === null)
-    if (typeof game.turnDeadlineAt !== 'number') {
+    // 2. Schedule authoritative turn deadline (skipped when paused or unlimited: turnDeadlineAt === null)
+    if (game.turnClockPaused || typeof game.turnDeadlineAt !== 'number') {
       roomManager.clearTimeoutTimer(room);
       return;
     }
@@ -1121,14 +1126,100 @@ export function createSplendorServer({
     });
 
     // User touched board/chips/badge to exit AUTO mode immediately
-    safeOn(socket, 'cancel-auto-mode', () => {
-      const room = getActiveRoomForSocket(socket);
-      const authPlayerId = resolveAuthenticatedPlayerId(socket, room);
-      if (!room || !authPlayerId) return;
+    safeOn(socket, 'cancel-auto-mode', (payload, ack) => {
+      let room = getActiveRoomForSocket(socket);
+      let authPlayerId = resolveAuthenticatedPlayerId(socket, room);
+
+      // Self-heal sandbox socket binding if a transient proxy reconnect occurred before register-sandbox finished
+      if ((!room || !authPlayerId) && payload) {
+        const pid = isValidPlayerId(payload.playerId) ? payload.playerId : null;
+        const rawRoomId = typeof payload.roomId === 'string' ? payload.roomId : null;
+        if (pid && rawRoomId) {
+          const resolvedRoomId = roomManager.resolveSandboxRoomId(rawRoomId, pid);
+          const candidate = resolvedRoomId ? roomManager.getRoom(resolvedRoomId) : null;
+          if (
+            candidate &&
+            candidate.kind === 'sandbox' &&
+            candidate.mode === 'pve' &&
+            candidate.game.status === 'playing' &&
+            (!candidate.ownerPlayerId || candidate.ownerPlayerId === pid) &&
+            candidate.game.players.some((p) => p.id === pid && !p.isAi)
+          ) {
+            attachSocketToSandbox(socket, candidate.id);
+            roomManager.clearIdlePauseTimer(candidate);
+            const existing = candidate.game.players.find((p) => p.id === pid && !p.isAi);
+            if (existing) {
+              candidate.sessions.set(pid, { name: existing.name, socketId: socket.id });
+              socket.data.authenticatedPlayerId = pid;
+            }
+            room = candidate;
+            authPlayerId = pid;
+          }
+        }
+      }
+
+      if (!room || !authPlayerId) {
+        if (ack) ack({ ok: false, changed: false, reason: 'unauthenticated-or-missing-room' });
+        return;
+      }
+
       const { changed } = room.game.disableAutoMode(authPlayerId, { extendClock: true });
       if (changed) {
         broadcastRoomState(room);
+      } else {
+        // Re-sync requesting client so stale autoMode UI clears immediately
+        const maskTarget = room.kind === 'sandbox' ? 'sandbox' : authPlayerId;
+        socket.emit('state-update', getMaskedState(room, maskTarget));
       }
+      if (ack) ack({ ok: true, changed });
+    });
+
+    // Pause/resume active human turn clock while solo PvE inspection/exit dialogs are open
+    safeOn(socket, 'set-turn-clock-pause', (payload, ack) => {
+      let room = getActiveRoomForSocket(socket);
+      let authPlayerId = resolveAuthenticatedPlayerId(socket, room);
+
+      if ((!room || !authPlayerId) && payload) {
+        const pid = isValidPlayerId(payload.playerId) ? payload.playerId : null;
+        const rawRoomId = typeof payload.roomId === 'string' ? payload.roomId : null;
+        if (pid && rawRoomId) {
+          const resolvedRoomId = roomManager.resolveSandboxRoomId(rawRoomId, pid);
+          const candidate = resolvedRoomId ? roomManager.getRoom(resolvedRoomId) : null;
+          if (
+            candidate &&
+            candidate.kind === 'sandbox' &&
+            candidate.mode === 'pve' &&
+            candidate.game.status === 'playing' &&
+            (!candidate.ownerPlayerId || candidate.ownerPlayerId === pid) &&
+            candidate.game.players.some((p) => p.id === pid && !p.isAi)
+          ) {
+            attachSocketToSandbox(socket, candidate.id);
+            roomManager.clearIdlePauseTimer(candidate);
+            const existing = candidate.game.players.find((p) => p.id === pid && !p.isAi);
+            if (existing) {
+              candidate.sessions.set(pid, { name: existing.name, socketId: socket.id });
+              socket.data.authenticatedPlayerId = pid;
+            }
+            room = candidate;
+            authPlayerId = pid;
+          }
+        }
+      }
+
+      if (!room || !authPlayerId || room.kind !== 'sandbox' || room.mode !== 'pve') {
+        if (ack) ack({ ok: false, changed: false, reason: 'not-solo-pve' });
+        return;
+      }
+
+      const wantPause = Boolean(payload?.paused);
+      const res = wantPause
+        ? room.game.pauseTurnClock(authPlayerId)
+        : room.game.resumeTurnClock(authPlayerId);
+
+      if (res.changed) {
+        broadcastRoomState(room);
+      }
+      if (ack) ack({ ok: true, changed: res.changed, paused: Boolean(room.game.turnClockPaused) });
     });
 
     safeOn(socket, 'take-gems', ({ colors }) => {
@@ -1335,8 +1426,26 @@ export function createSplendorServer({
       { maxPerSec: 6 }
     );
 
-    safeOn(socket, 'restart-game', ({ trigger = 'end-of-game', explicitConfirm = false, hostToken, roomCode }) => {
-      const room = roomCode ? roomManager.getPartyRoomByCode(roomCode) : getActiveRoomForSocket(socket);
+    safeOn(socket, 'restart-game', ({ trigger = 'end-of-game', explicitConfirm = false, hostToken, roomCode, roomId: rawRoomId, playerId: rawPlayerId }) => {
+      let room = roomCode ? roomManager.getPartyRoomByCode(roomCode) : getActiveRoomForSocket(socket);
+      if (!room && !roomCode && rawRoomId && isValidPlayerId(rawPlayerId)) {
+        const resolvedRoomId = roomManager.resolveSandboxRoomId(rawRoomId, rawPlayerId);
+        const candidate = resolvedRoomId ? roomManager.getRoom(resolvedRoomId) : null;
+        if (
+          candidate &&
+          candidate.kind === 'sandbox' &&
+          (!candidate.ownerPlayerId || candidate.ownerPlayerId === rawPlayerId)
+        ) {
+          attachSocketToSandbox(socket, candidate.id);
+          roomManager.clearIdlePauseTimer(candidate);
+          const existing = candidate.game.players.find((p) => p.id === rawPlayerId && !p.isAi);
+          if (existing) {
+            candidate.sessions.set(rawPlayerId, { name: existing.name, socketId: socket.id });
+            socket.data.authenticatedPlayerId = rawPlayerId;
+          }
+          room = candidate;
+        }
+      }
       if (!room) {
         socket.emit('sandbox-session-missing', {});
         return;

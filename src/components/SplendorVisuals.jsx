@@ -1,12 +1,13 @@
-import { memo } from 'react';
+import { memo, useState, useCallback } from 'react';
 import {
   GEM_META,
   GEM_COLORS,
   getCardArtStyle,
   getCardBackStyle,
-  getNoblePortrait,
+  getNoblePortraitCandidates,
   getPlayerPortrait,
 } from '../utils/gemMeta';
+import { getNobleFallbackTheme } from '../utils/noblePortraits';
 import { TurnGlowBorder } from './TurnGlowBorder';
 
 export const SplendorEmblem = memo(function SplendorEmblem({ compact = false }) {
@@ -226,6 +227,7 @@ export function PokerChipStack3D({
   interactive = false,
   disabled = false,
   onClick,
+  onAutoCancel = null,
 }) {
   const meta = GEM_META[color] || { label: color };
   const visibleLayers = Math.max(0, Math.min(count, 7));
@@ -293,6 +295,20 @@ export function PokerChipStack3D({
   );
 
   if (!isClickable) {
+    if (typeof onAutoCancel === 'function') {
+      return (
+        <button
+          type="button"
+          className={`steam-chip-slot is-static is-auto-cancel-target ${count === 0 ? 'is-zero' : ''} ${isGold ? 'is-gold-bank' : ''}`}
+          onClick={onAutoCancel}
+          title="클릭하여 AUTO 모드 해제"
+          aria-label={`${meta.label} 토큰 ${count}개 (클릭하여 AUTO 모드 해제)`}
+          data-gem-bank={color}
+        >
+          {innerContent}
+        </button>
+      );
+    }
     return (
       <div
         className={`steam-chip-slot is-static ${count === 0 ? 'is-zero' : ''} ${isGold ? 'is-gold-bank' : ''}`}
@@ -488,12 +504,153 @@ export function DevelopmentCard({
 }
 
 /**
+ * Ornate Renaissance noble fallback portrait rendered behind the noble <img>.
+ * Guarantees no noble tile ever appears as an empty gold rectangle during initial
+ * decoding or if an image request fails.
+ */
+function NoblePortraitFallbackSvg({ noble, index = 0 }) {
+  const theme = getNobleFallbackTheme(noble, index);
+  const uid = `noble_fb_${String(noble?.id || index).replace(/[^a-zA-Z0-9_-]/g, '')}_${index}`;
+
+  return (
+    <svg
+      className="steam-noble-fallback-svg"
+      viewBox="0 0 120 120"
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`${uid}_bg`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={theme.bgTop} />
+          <stop offset="56%" stopColor={theme.bgMid} />
+          <stop offset="100%" stopColor={theme.bgBot} />
+        </linearGradient>
+        <radialGradient id={`${uid}_halo`} cx="64%" cy="38%" r="44%">
+          <stop offset="0%" stopColor={theme.halo} stopOpacity="0.42" />
+          <stop offset="60%" stopColor={theme.halo} stopOpacity="0.12" />
+          <stop offset="100%" stopColor={theme.halo} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect x="0" y="0" width="120" height="120" fill={`url(#${uid}_bg)`} />
+      <rect x="0" y="0" width="120" height="120" fill={`url(#${uid}_halo)`} />
+      {/* Gilded Renaissance arch frame shifted slightly right of the left cost strip */}
+      <path
+        d="M42 114 L42 42 C42 20 56 10 76 10 C96 10 110 20 110 42 L110 114"
+        fill="none"
+        stroke={theme.trim}
+        strokeOpacity="0.52"
+        strokeWidth="2.2"
+      />
+      <path
+        d="M47 114 L47 44 C47 26 58 16 76 16 C94 16 105 26 105 44 L105 114"
+        fill="none"
+        stroke={theme.trim}
+        strokeOpacity="0.26"
+        strokeWidth="1"
+      />
+      {/* Sculpted royal noble bust silhouette */}
+      <path
+        d="M44 120 C46 92 56 80 76 80 C96 80 107 92 110 120 Z"
+        fill={theme.robe}
+        stroke={theme.trim}
+        strokeOpacity="0.65"
+        strokeWidth="1.6"
+      />
+      {/* Fur / gold collar mantle */}
+      <path
+        d="M58 83 Q76 96 94 83"
+        fill="none"
+        stroke={theme.trim}
+        strokeWidth="3.2"
+        strokeLinecap="round"
+      />
+      {/* Medallion chain & central jewel */}
+      <path
+        d="M64 87 Q76 103 88 87"
+        fill="none"
+        stroke={theme.trim}
+        strokeOpacity="0.85"
+        strokeWidth="1.4"
+      />
+      <circle cx="76" cy="96" r="4.2" fill={theme.jewel} stroke={theme.trim} strokeWidth="1.3" />
+      {/* Neck & Renaissance head silhouette */}
+      <rect x="70" y="66" width="12" height="15" rx="5" fill="#d9b38c" fillOpacity="0.88" />
+      <ellipse cx="76" cy="54" rx="13.5" ry="16" fill="#e6c49f" fillOpacity="0.92" />
+      {/* Noble velvet beret / diadem crown */}
+      <path
+        d="M59 46 C61 33 70 28 76 28 C83 28 92 33 93 46 C86 41 66 41 59 46 Z"
+        fill={theme.robe}
+        stroke={theme.trim}
+        strokeWidth="1.5"
+      />
+      <path
+        d="M64 38 L69 30 L76 35 L83 30 L88 38 Z"
+        fill={theme.trim}
+        fillOpacity="0.9"
+      />
+      <circle cx="76" cy="34" r="2.2" fill={theme.jewel} />
+    </svg>
+  );
+}
+
+function NoblePortraitLayer({ candidates, noble, index }) {
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [loadedSrc, setLoadedSrc] = useState('');
+
+  const activeSrc = candidateIdx < candidates.length ? candidates[candidateIdx] : null;
+  const isLoaded = Boolean(activeSrc && loadedSrc === activeSrc);
+  const portraitState = isLoaded ? 'loaded' : activeSrc ? 'loading' : 'fallback-svg';
+
+  const handleImgRef = useCallback(
+    (imgEl) => {
+      if (!imgEl || !activeSrc) return;
+      if (imgEl.complete) {
+        if (imgEl.naturalWidth > 0) {
+          setLoadedSrc(activeSrc);
+        } else {
+          setCandidateIdx((prev) => (prev === candidateIdx ? prev + 1 : prev));
+        }
+      }
+    },
+    [activeSrc, candidateIdx],
+  );
+
+  return (
+    <div className="steam-noble-portrait-wrap" data-noble-portrait-state={portraitState}>
+      <NoblePortraitFallbackSvg noble={noble} index={index} />
+      {activeSrc && (
+        <img
+          ref={handleImgRef}
+          src={activeSrc}
+          alt=""
+          className={`steam-noble-portrait-img ${isLoaded ? 'is-loaded' : ''}`}
+          loading="eager"
+          decoding="async"
+          fetchPriority="high"
+          draggable={false}
+          onLoad={(e) => {
+            if (e.currentTarget.naturalWidth > 0) {
+              setLoadedSrc(activeSrc);
+            } else {
+              setCandidateIdx((prev) => (prev === candidateIdx ? prev + 1 : prev));
+            }
+          }}
+          onError={() => {
+            setCandidateIdx((prev) => (prev === candidateIdx ? prev + 1 : prev));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
  * Steam Splendor Square Noble Tile.
  * Frosted left strip with square colored card-discount requirements,
- * unique Renaissance portrait, and italic white-outlined `3` in the bottom-right corner.
+ * unique Renaissance portrait with multi-tier fallback, and `3` in the bottom-right corner.
  */
 export function NobleTile({ noble, index = 0, compact = false }) {
-  const portraitSrc = getNoblePortrait(noble, index);
+  const candidates = getNoblePortraitCandidates(noble, index);
   const reqs = GEM_COLORS
     .map((c) => [c, noble.cost?.[c] || 0])
     .filter(([, amt]) => amt > 0);
@@ -504,13 +661,18 @@ export function NobleTile({ noble, index = 0, compact = false }) {
     <div
       className={`steam-noble-tile ${compact ? 'is-compact' : ''}`}
       style={{
-        backgroundImage: `url(${portraitSrc})`,
         '--noble-shimmer-delay': shimmerDelay,
       }}
       title={`귀족 타일 (승점 ${noble.points}점)`}
       aria-label={`귀족 타일, 승점 ${noble.points}점`}
       data-noble-tile={noble.id}
     >
+      <NoblePortraitLayer
+        key={`${noble?.id || 'noble'}-${index}`}
+        candidates={candidates}
+        noble={noble}
+        index={index}
+      />
       <div className="steam-noble-strip">
         {reqs.map(([color, amt]) => (
           <div key={color} className={`steam-noble-req req-${color}`}>

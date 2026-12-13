@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SplendorGame, TURN_DURATION_MS, AUTO_TURN_DURATION_MS } from './game.js';
+import { SplendorGame, TURN_DURATION_MS, AUTO_TURN_DURATION_MS, TURN_TRANSITION_GRACE_MS } from './game.js';
 import { chooseAutoMove, executeAutoMove, buildExcessGemReturn } from './autoMove.js';
 
 test('game initializes 30-second turn clock and increments turnSequence on turn advance', () => {
@@ -246,5 +246,91 @@ test('executeAutoMove fires onPrimaryAction before auto-return so replay snapsho
   assert.equal(stages[1].requiresGemReturn, false);
   assert.equal(stages[1].currentPlayerId, 'p2');
 });
+
+test('turn handoff defers turn clock start by TURN_TRANSITION_GRACE_MS while preserving full turn duration', () => {
+  const g = new SplendorGame();
+  g.addPlayer('p1', '상인 A');
+  g.addPlayer('p2', '상인 B');
+  g.start();
+
+  const beforeEnd = Date.now();
+  const res = g.takeThreeGems('p1', ['white', 'blue', 'green']);
+  assert.equal(res.success, true);
+  assert.equal(g.getCurrentPlayer().id, 'p2');
+  assert.ok(
+    g.turnStartedAt >= beforeEnd + TURN_TRANSITION_GRACE_MS - 20,
+    `Expected turnStartedAt (${g.turnStartedAt}) to include ${TURN_TRANSITION_GRACE_MS}ms transition grace period`
+  );
+  assert.equal(g.turnDeadlineAt - g.turnStartedAt, TURN_DURATION_MS);
+});
+
+test('pauseTurnClock and resumeTurnClock preserve remaining time without advancing turnSequence', () => {
+  const g = new SplendorGame();
+  g.addPlayer('human', '베네치아 상인', { isAi: false });
+  g.addPlayer('ai1', '로렌초', { isAi: true });
+  g.start();
+
+  const startAt = g.turnStartedAt;
+  const seqBefore = g.turnSequence;
+
+  // Pause 8 seconds into the 30s turn -> 22s remaining
+  const pauseRes = g.pauseTurnClock('human', startAt + 8000);
+  assert.equal(pauseRes.changed, true);
+  assert.equal(pauseRes.remainingMs, 22000);
+  assert.equal(g.turnClockPaused, true);
+  assert.equal(g.turnPausedRemainingMs, 22000);
+  assert.equal(g.turnDeadlineAt, null);
+  assert.equal(g.turnSequence, seqBefore);
+
+  // Double-pause is a safe no-op
+  assert.equal(g.pauseTurnClock('human', startAt + 12000).changed, false);
+
+  // Resume 20 seconds later -> resumes with exact 22s remaining from resume timestamp
+  const resumeAt = startAt + 28000;
+  const resumeRes = g.resumeTurnClock('human', resumeAt);
+  assert.equal(resumeRes.changed, true);
+  assert.equal(resumeRes.remainingMs, 22000);
+  assert.equal(g.turnClockPaused, false);
+  assert.equal(g.turnPausedRemainingMs, null);
+  assert.equal(g.turnDeadlineAt, resumeAt + 22000);
+  assert.equal(g.turnSequence, seqBefore);
+});
+
+test('disableAutoMode while paused restores 30s saved remaining time and endTurn clears pause state', () => {
+  const g = new SplendorGame();
+  g.addPlayer('human', '베네치아 상인', { isAi: false });
+  g.addPlayer('ai1', '로렌초', { isAi: true });
+  g.start();
+
+  // Put human into AUTO mode on a 10s turn clock
+  executeAutoMove(g, 'human', { isTimeout: true });
+  executeAutoMove(g, 'ai1', { isTimeout: false });
+  assert.equal(g.getCurrentPlayer().id, 'human');
+  assert.equal(g.players[0].autoMode, true);
+  assert.equal(g.turnDurationMs, AUTO_TURN_DURATION_MS);
+
+  // Pause 4s into the 10s AUTO turn
+  const pauseRes = g.pauseTurnClock('human', g.turnStartedAt + 4000);
+  assert.equal(pauseRes.changed, true);
+  assert.equal(g.turnPausedRemainingMs, 6000);
+
+  // Canceling AUTO while paused keeps clock paused with full 30s saved
+  const cancelRes = g.disableAutoMode('human', { extendClock: true });
+  assert.equal(cancelRes.changed, true);
+  assert.equal(g.players[0].autoMode, false);
+  assert.equal(g.turnClockPaused, true);
+  assert.equal(g.turnDurationMs, TURN_DURATION_MS);
+  assert.equal(g.turnPausedRemainingMs, TURN_DURATION_MS);
+  assert.equal(g.turnDeadlineAt, null);
+
+  // Completing an action (e.g. reserving/buying from card modal) clears pause cleanly
+  const actRes = g.takeThreeGems('human', ['white', 'blue', 'green']);
+  assert.equal(actRes.success, true);
+  assert.equal(g.turnClockPaused, false);
+  assert.equal(g.turnPausedRemainingMs, null);
+  assert.equal(g.getCurrentPlayer().id, 'ai1');
+});
+
+
 
 

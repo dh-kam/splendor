@@ -45,6 +45,7 @@ const FLAG_LABELS = {
 const SEAT_TYPE_LABELS = {
   human: '플레이어',
   'mcp-agent': 'MCP 에이전트',
+  'gemini-agent': 'Gemini AI',
   'builtin-ai': '내장 AI',
 };
 

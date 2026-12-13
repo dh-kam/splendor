@@ -40,6 +40,7 @@ function shuffle(array) {
 export const TURN_DURATION_MS = 30000;
 export const AUTO_TURN_DURATION_MS = 10000;
 export const DEFAULT_AGENT_TURN_DURATION_MS = 60000;
+export const TURN_TRANSITION_GRACE_MS = 900;
 
 export const NON_GOLD_COLORS = new Set(['white', 'blue', 'green', 'red', 'black']);
 export const ALL_GEM_COLOR_SET = new Set(['white', 'blue', 'green', 'red', 'black', 'gold']);
@@ -54,6 +55,8 @@ export class SplendorGame {
     this.agentTurnDurationMs = DEFAULT_AGENT_TURN_DURATION_MS; // 0 = unlimited for MCP agents
     this.turnStartedAt = null;
     this.turnDeadlineAt = null;
+    this.turnClockPaused = false;
+    this.turnPausedRemainingMs = null;
     this.nobles = [];
     this.decks = {
       1: [],
@@ -115,7 +118,7 @@ export class SplendorGame {
       points: 0,
       nobles: [],
       autoMode: false,
-      isAi: seatType === 'builtin-ai',
+      isAi: seatType === 'builtin-ai' || seatType === 'gemini-agent',
       seatType,
       agentMeta: options.agentMeta || null,
     });
@@ -136,6 +139,8 @@ export class SplendorGame {
         this.currentPlayerIndex = 0;
         this.turnStartedAt = null;
         this.turnDeadlineAt = null;
+        this.turnClockPaused = false;
+        this.turnPausedRemainingMs = null;
         this.log(`인원 부족으로 게임이 종료되었습니다.`);
       } else if (this.players.length > 0) {
         const removedActive = idx === this.currentPlayerIndex;
@@ -206,7 +211,7 @@ export class SplendorGame {
 
   getActiveTurnDurationMs() {
     const active = this.getCurrentPlayer();
-    if (active && active.seatType === 'mcp-agent') {
+    if (active && (active.seatType === 'mcp-agent' || active.seatType === 'gemini-agent')) {
       if (this.agentTurnDurationMs === 0) return null; // unlimited turn clock
       return this.agentTurnDurationMs || DEFAULT_AGENT_TURN_DURATION_MS;
     }
@@ -216,12 +221,63 @@ export class SplendorGame {
     return TURN_DURATION_MS;
   }
 
-  resetTurnClock() {
+  resetTurnClock({ transitionDelayMs = 0 } = {}) {
     this.turnSequence += 1;
     const now = Date.now();
     this.turnDurationMs = this.getActiveTurnDurationMs();
-    this.turnStartedAt = now;
-    this.turnDeadlineAt = this.turnDurationMs == null ? null : now + this.turnDurationMs;
+    const startAt = now + Math.max(0, Number(transitionDelayMs) || 0);
+    this.turnStartedAt = startAt;
+    this.turnDeadlineAt = this.turnDurationMs == null ? null : startAt + this.turnDurationMs;
+    this.turnClockPaused = false;
+    this.turnPausedRemainingMs = null;
+  }
+
+  /**
+   * Pauses the active human turn clock while preserving exact remaining ms.
+   * Intended for solo PvE inspection/confirmation dialogs so turn timeout/AUTO
+   * never fires behind a modal.
+   */
+  pauseTurnClock(playerId, now = Date.now()) {
+    if (this.status !== 'playing') return { changed: false };
+    const active = this.getCurrentPlayer();
+    if (!active || active.id !== playerId || active.isAi || active.seatType === 'mcp-agent') {
+      return { changed: false };
+    }
+    if (this.turnClockPaused || typeof this.turnDeadlineAt !== 'number') {
+      return { changed: false };
+    }
+    const duration = this.turnDurationMs || TURN_DURATION_MS;
+    const remainingMs = Math.max(0, Math.min(duration, this.turnDeadlineAt - now));
+    this.turnClockPaused = true;
+    this.turnPausedRemainingMs = remainingMs;
+    this.turnDeadlineAt = null;
+    return { changed: true, remainingMs };
+  }
+
+  /**
+   * Resumes a paused turn clock from the saved remaining milliseconds without
+   * incrementing turnSequence so in-progress chip selection stays active.
+   */
+  resumeTurnClock(playerId = null, now = Date.now()) {
+    if (this.status !== 'playing' || !this.turnClockPaused) {
+      return { changed: false };
+    }
+    const active = this.getCurrentPlayer();
+    if (playerId && (!active || active.id !== playerId)) {
+      return { changed: false };
+    }
+    const duration = this.turnDurationMs || TURN_DURATION_MS;
+    const remainingMs =
+      typeof this.turnPausedRemainingMs === 'number'
+        ? Math.max(0, Math.min(duration, this.turnPausedRemainingMs))
+        : duration;
+    this.turnClockPaused = false;
+    this.turnPausedRemainingMs = null;
+    this.turnDeadlineAt = now + remainingMs;
+    if (typeof this.turnStartedAt !== 'number' || this.turnStartedAt > now) {
+      this.turnStartedAt = now;
+    }
+    return { changed: true, remainingMs };
   }
 
   /**
@@ -245,7 +301,12 @@ export class SplendorGame {
       const now = Date.now();
       this.turnDurationMs = TURN_DURATION_MS;
       this.turnStartedAt = now;
-      this.turnDeadlineAt = now + TURN_DURATION_MS;
+      if (this.turnClockPaused) {
+        this.turnPausedRemainingMs = TURN_DURATION_MS;
+        this.turnDeadlineAt = null;
+      } else {
+        this.turnDeadlineAt = now + TURN_DURATION_MS;
+      }
     }
     return { changed: true };
   }
@@ -666,6 +727,8 @@ export class SplendorGame {
         this.winners = bestPlayers;
         this.turnStartedAt = null;
         this.turnDeadlineAt = null;
+        this.turnClockPaused = false;
+        this.turnPausedRemainingMs = null;
         this.turnSequence += 1;
         if (bestPlayers.length > 1) {
           const names = bestPlayers.map((p) => p.name).join(', ');
@@ -677,7 +740,7 @@ export class SplendorGame {
       }
     }
 
-    this.resetTurnClock();
+    this.resetTurnClock({ transitionDelayMs: TURN_TRANSITION_GRACE_MS });
     this.log(`${this.players[this.currentPlayerIndex].name}의 차례입니다.`);
   }
 }

@@ -162,6 +162,11 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
       agentTurnDurationMs: game.agentTurnDurationMs ?? 60000,
       turnStartedAt: game.turnStartedAt,
       turnDeadlineAt: game.turnDeadlineAt,
+      turnClockPaused: Boolean(game.turnClockPaused),
+      turnPausedRemainingMs:
+        game.turnClockPaused && typeof game.turnPausedRemainingMs === 'number'
+          ? game.turnPausedRemainingMs
+          : null,
       serverNow: Date.now(),
       nobles: game.nobles,
       board: game.board,
@@ -367,7 +372,7 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
       scheduledAiKey = null;
     }
 
-    if (typeof game.turnDeadlineAt !== 'number') {
+    if (game.turnClockPaused || typeof game.turnDeadlineAt !== 'number') {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       timeoutTimer = null;
       scheduledTimeoutKey = null;
@@ -506,6 +511,8 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
 
   return {
     isLocalTransport: true,
+    connected: true,
+    connect() {},
     on(eventName, fn) {
       if (!listeners.has(eventName)) listeners.set(eventName, new Set());
       listeners.get(eventName).add(fn);
@@ -536,6 +543,22 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
           if (room?.game && payload.playerId) {
             const { changed } = room.game.disableAutoMode(payload.playerId, { extendClock: true });
             if (changed) broadcastAndSchedule();
+            if (typeof ack === 'function') ack({ ok: true, changed });
+          } else if (typeof ack === 'function') {
+            ack({ ok: false });
+          }
+          break;
+        case 'set-turn-clock-pause':
+          if (room?.game && payload.playerId) {
+            const res = payload.paused
+              ? room.game.pauseTurnClock(payload.playerId)
+              : room.game.resumeTurnClock(payload.playerId);
+            if (res?.changed) broadcastAndSchedule();
+            if (typeof ack === 'function') {
+              ack({ ok: true, changed: Boolean(res?.changed), paused: Boolean(room.game.turnClockPaused) });
+            }
+          } else if (typeof ack === 'function') {
+            ack({ ok: false });
           }
           break;
         case 'take-gems':
