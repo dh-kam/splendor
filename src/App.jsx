@@ -1594,6 +1594,7 @@ export default function App() {
       : null;
   const turnProgress =
     turnRemainingMs !== null ? Math.max(0, Math.min(1, turnRemainingMs / turnDurationMs)) : 1;
+  const mustReturnGems = Boolean(humanPlayer && humanPlayer.requiresGemReturn);
   const isHumanActiveClock =
     gameState?.status === 'playing' &&
     Boolean(humanPlayer) &&
@@ -1613,7 +1614,7 @@ export default function App() {
   const shouldPauseTurnClock = Boolean(
     isSoloPvePlaying &&
       isHumanActiveClock &&
-      (inspectCard || showExitConfirm || showRestartConfirm || showSoundPanel)
+      (inspectCard || showExitConfirm || showRestartConfirm || showSoundPanel || mustReturnGems)
   );
   const isTurnUrgent =
     !isTurnClockPaused &&
@@ -1662,7 +1663,7 @@ export default function App() {
     serverClockOffset,
   ]);
 
-  // Pause/resume server-authoritative turn timer while solo card detail modal or exit confirm is open
+  // Pause/resume server-authoritative turn timer while solo modals/dialogs (including excess gem return) are open
   useEffect(() => {
     if (!isSoloPvePlaying || !humanPlayer) {
       lastPauseEmitRef.current = null;
@@ -1965,7 +1966,6 @@ export default function App() {
   };
 
   // Excess gem return logic
-  const mustReturnGems = Boolean(humanPlayer && humanPlayer.requiresGemReturn);
   const humanGemTotal = humanPlayer
     ? Object.values(humanPlayer.gems || {}).reduce((a, b) => a + b, 0)
     : 0;
