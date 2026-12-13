@@ -2923,7 +2923,10 @@ button {
 .sound-theme-popover {
   position: fixed;
   width: 344px;
-  z-index: 48;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  z-index: 52;
   border-radius: 14px;
   background: linear-gradient(180deg, rgba(46, 27, 46, 0.97) 0%, rgba(21, 11, 22, 0.98) 100%);
   border: 1.5px solid var(--gold-line-strong);
@@ -2938,11 +2941,15 @@ button {
 .sound-theme-popover.is-dock {
   right: 18px;
   bottom: calc(var(--dock-h, 120px) + 12px);
+  max-height: calc(100vh - var(--dock-h, 120px) - 24px);
+  max-height: calc(100dvh - var(--dock-h, 120px) - 24px);
 }
 
 .sound-theme-popover.is-corner {
   top: clamp(64px, 7.6vh, 76px);
   right: clamp(20px, 3vw, 40px);
+  max-height: calc(100vh - 88px);
+  max-height: calc(100dvh - 88px);
 }
 
 .sound-popover-header {
@@ -2951,6 +2958,7 @@ button {
   justify-content: space-between;
   padding: 12px 16px;
   border-bottom: 1px solid rgba(226, 189, 109, 0.24);
+  flex-shrink: 0;
 }
 
 .sound-popover-title {
@@ -2966,6 +2974,7 @@ button {
 .sound-close-btn {
   width: 28px;
   height: 28px;
+  flex-shrink: 0;
 }
 
 .sound-popover-body {
@@ -2973,6 +2982,11 @@ button {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .sound-theme-list {
@@ -11169,12 +11183,35 @@ button.dock-turn-status.is-auto-trigger:hover {
   }
 
   .sound-theme-popover.is-corner {
-    top: 44px;
-    right: 8px;
-    left: 8px;
+    top: max(44px, env(safe-area-inset-top));
+    right: 10px;
+    left: 10px;
     width: auto;
-    max-width: 360px;
-    margin-left: auto;
+    max-width: 370px;
+    margin: 0 auto;
+    max-height: min(460px, calc(100vh - 56px));
+    max-height: min(460px, calc(100dvh - 56px));
+  }
+
+  .sound-theme-popover.is-dock {
+    top: auto;
+    right: 10px;
+    left: 10px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto;
+    max-width: 370px;
+    margin: 0 auto;
+    max-height: min(460px, calc(100vh - 24px));
+    max-height: min(460px, calc(100dvh - 24px));
+  }
+
+  .sound-popover-header {
+    padding: 10px 14px;
+  }
+
+  .sound-popover-body {
+    padding: 12px 14px 14px;
+    gap: 11px;
   }
 }
 

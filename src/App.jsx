@@ -1611,7 +1611,9 @@ export default function App() {
     gameState?.status === 'playing' &&
     gameState?.roomId !== 'victory_demo';
   const shouldPauseTurnClock = Boolean(
-    isSoloPvePlaying && isHumanActiveClock && (inspectCard || showExitConfirm || showRestartConfirm)
+    isSoloPvePlaying &&
+      isHumanActiveClock &&
+      (inspectCard || showExitConfirm || showRestartConfirm || showSoundPanel)
   );
   const isTurnUrgent =
     !isTurnClockPaused &&
