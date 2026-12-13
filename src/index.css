@@ -5390,53 +5390,119 @@ button {
 
   /* Opponents Strip (Ultra-Clean 2 or 3 Side-by-Side) */
   .steam-opponents-col {
-    gap: 5px;
+    gap: 4px;
+    align-items: stretch;
   }
 
   .steam-opponent-plaque {
-    padding: 5px 6px;
+    padding: 5px 5px;
     gap: 4px;
     border-radius: 10px;
+    min-width: 0;
   }
 
   .opponent-portrait-row {
-    gap: 5px;
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 22px;
+    align-items: center;
+    column-gap: 4px;
+    row-gap: 3px;
+    min-width: 0;
+  }
+
+  .opponent-meta {
+    display: contents;
   }
 
   .opponent-avatar-frame {
-    width: 28px;
-    height: 32px;
-    border-radius: 12px 12px 5px 5px;
+    grid-column: 1;
+    grid-row: 1;
+    width: 24px;
+    height: 28px;
+    border-radius: 11px 11px 5px 5px;
     border-width: 1px;
   }
 
   .opponent-ai-crest {
-    font-size: 0.54rem;
-    line-height: 1.25;
+    font-size: 0.5rem;
+    line-height: 1.2;
+  }
+
+  .opponent-name-row {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 3px;
   }
 
   .opponent-name {
-    font-size: 0.76rem;
+    font-size: 0.74rem;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
   }
 
   .opponent-substats {
-    font-size: 0.62rem;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
     gap: 4px;
+    font-size: 0.64rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .opponent-stat-item {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .opponent-turn-row {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .opponent-turn-label {
-    font-size: 0.62rem;
+    font-size: 0.6rem;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .steam-opponent-plaque .turn-timer-pill.is-sm {
+    min-width: 28px;
+    padding: 1px 4px;
+    font-size: 0.64rem;
+    line-height: 1.15;
+    border-width: 1px;
+    border-radius: 5px;
   }
 
   .steam-opponent-plaque .prestige-medal {
-    width: 24px;
-    height: 24px;
-    font-size: 0.82rem;
+    grid-column: 3;
+    grid-row: 1;
+    width: 22px;
+    height: 22px;
+    font-size: 0.78rem;
     border-width: 1.5px;
   }
 
   .opponent-economy-strip {
     gap: 2px;
+    margin-top: auto;
   }
 
   .opp-econ-col {
@@ -5911,6 +5977,57 @@ button {
     padding: 5px 8px;
     font-size: 0.7rem;
   }
+
+  /* 4-player narrow mobile opponent plaque header tuning */
+  .opponent-portrait-row {
+    grid-template-columns: 21px minmax(0, 1fr) 20px;
+    column-gap: 3px;
+    row-gap: 3px;
+  }
+
+  .opponent-avatar-frame {
+    width: 21px;
+    height: 25px;
+    border-radius: 10px 10px 4px 4px;
+  }
+
+  .opponent-ai-crest {
+    font-size: 0.46rem;
+    line-height: 1.15;
+  }
+
+  .opponent-name {
+    font-size: 0.71rem;
+    letter-spacing: -0.03em;
+  }
+
+  .steam-opponent-plaque .prestige-medal {
+    width: 20px;
+    height: 20px;
+    font-size: 0.74rem;
+  }
+
+  .opponent-substats {
+    font-size: 0.62rem;
+    gap: 3px;
+  }
+
+  .opponent-turn-label {
+    font-size: 0.58rem;
+  }
+
+  .steam-opponent-plaque .turn-timer-pill.is-sm {
+    min-width: 26px;
+    padding: 1px 4px;
+    font-size: 0.62rem;
+  }
+
+  .opp-mini-card,
+  .opp-mini-chip {
+    width: 15px;
+    height: 15px;
+    font-size: 0.58rem;
+  }
 }
 
 /* 4. Smartphone Landscape Compact Tabletop (iPhone 17 Pro 874x402, Galaxy S26 Ultra 915x412) */
@@ -5983,6 +6100,16 @@ button {
     border-radius: 9px;
   }
 
+  .opponent-portrait-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .opponent-meta {
+    display: flex;
+  }
+
   .opponent-avatar-frame {
     width: 28px;
     height: 32px;
@@ -5990,11 +6117,13 @@ button {
 
   .opponent-name {
     font-size: 0.74rem;
+    letter-spacing: normal;
   }
 
   .opponent-substats {
     font-size: 0.6rem;
     gap: 4px;
+    justify-content: flex-start;
   }
 
   .steam-opponent-plaque .prestige-medal {

@@ -22,7 +22,7 @@ export function ExcessGemReturnModal({
           </span>
         </div>
         <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
-          보유 보석은 최대 10개까지입니다. 반납할 보석 {excessToReturn}개를 선택하세요.
+          {`보유 보석은 최대 10개까지입니다. 반납할 보석 ${excessToReturn}개를 선택하세요.`}
         </p>
         <div style={{ display: 'flex', justifyContent: 'space-around', flexWrap: 'wrap', gap: '10px' }}>
           {ALL_GEM_COLORS.map((color) => {
