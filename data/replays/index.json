@@ -1,1 +1,40 @@
-[]
+[
+  {
+    "matchId": "spl_20261213170331_aaf307",
+    "roomCode": null,
+    "mode": "pve",
+    "startedAt": "2026-12-13T17:03:31.454Z",
+    "finishedAt": "2026-12-13T17:10:38.873Z",
+    "totalTurns": 87,
+    "winner": {
+      "id": "sandbox_ai1",
+      "name": "로렌초 (AI)",
+      "seatType": "human",
+      "points": 18,
+      "cardCount": 19
+    },
+    "players": [
+      {
+        "id": "sandbox_ai1",
+        "name": "로렌초 (AI)",
+        "seatType": "human",
+        "points": 18,
+        "cardCount": 19
+      },
+      {
+        "id": "sandbox_ai2",
+        "name": "베아트리체 (AI)",
+        "seatType": "human",
+        "points": 13,
+        "cardCount": 20
+      },
+      {
+        "id": "p_391a033ee165",
+        "name": "베네치아 상인",
+        "seatType": "human",
+        "points": 12,
+        "cardCount": 19
+      }
+    ]
+  }
+]

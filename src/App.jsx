@@ -3524,24 +3524,26 @@ export default function App() {
               ))}
             </div>
 
-            <button
-              type="button"
-              className="floating-confirm-btn"
-              disabled={!canSubmitGemPick}
-              onClick={handleConfirmGems}
-              data-confirm-gems="true"
-              title={!canSubmitGemPick ? gemSelectionHint : '선택한 보석 가져오기'}
-            >
-              보석 가져오기
-            </button>
+            <div className="floating-gem-actions">
+              <button
+                type="button"
+                className="floating-confirm-btn"
+                disabled={!canSubmitGemPick}
+                onClick={handleConfirmGems}
+                data-confirm-gems="true"
+                title={!canSubmitGemPick ? gemSelectionHint : '선택한 보석 가져오기'}
+              >
+                보석 가져오기
+              </button>
 
-            <button
-              type="button"
-              className="floating-cancel-btn"
-              onClick={() => setSelectedGems([])}
-            >
-              취소
-            </button>
+              <button
+                type="button"
+                className="floating-cancel-btn"
+                onClick={() => setSelectedGems([])}
+              >
+                취소
+              </button>
+            </div>
           </div>
 
           <span

@@ -2769,6 +2769,10 @@ button {
   display: contents;
 }
 
+.floating-gem-actions {
+  display: contents;
+}
+
 .floating-gem-picks {
   display: flex;
   align-items: center;
@@ -5781,19 +5785,36 @@ button {
 
   .floating-gem-bar {
     width: calc(100% - 12px);
-    max-width: 520px;
+    max-width: min(520px, calc(100vw - 12px));
     margin: 2px auto 4px;
     padding: 5px 8px;
     gap: 4px;
+    box-sizing: border-box;
   }
 
   .floating-gem-main {
-    gap: 5px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 5px;
+    justify-content: center;
   }
 
   .floating-gem-picks {
     gap: 4px;
     min-width: 0;
+    max-width: 100%;
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .floating-gem-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex-shrink: 0;
+    max-width: 100%;
   }
 
   .picked-chip-pill {
@@ -5836,12 +5857,17 @@ button {
 @media (max-width: 460px) {
   .floating-gem-bar {
     width: calc(100% - 10px);
+    max-width: calc(100vw - 10px);
     padding: 5px 6px;
     gap: 4px;
+    box-sizing: border-box;
   }
 
   .floating-gem-main {
-    gap: 4px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 4px;
+    justify-content: center;
   }
 
   .floating-gem-hint.is-guide {
@@ -5850,6 +5876,19 @@ button {
 
   .floating-gem-picks {
     gap: 3px;
+    max-width: 100%;
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .floating-gem-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex-shrink: 0;
+    max-width: 100%;
   }
 
   .picked-chip-pill {
@@ -5864,12 +5903,12 @@ button {
   }
 
   .floating-confirm-btn {
-    padding: 5px 8px;
+    padding: 5px 10px;
     font-size: 0.72rem;
   }
 
   .floating-cancel-btn {
-    padding: 5px 7px;
+    padding: 5px 8px;
     font-size: 0.7rem;
   }
 }

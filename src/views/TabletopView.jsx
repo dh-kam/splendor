@@ -317,23 +317,25 @@ export function TabletopView({
               : `서로 다른 색 ${selectedGems.length}/${requiredDistinctGems}`}
           </span>
 
-          <button
-            type="button"
-            className="floating-confirm-btn"
-            disabled={!canSubmitGemPick}
-            onClick={onConfirmGems}
-            data-confirm-gems="true"
-          >
-            보석 가져오기
-          </button>
+          <div className="floating-gem-actions">
+            <button
+              type="button"
+              className="floating-confirm-btn"
+              disabled={!canSubmitGemPick}
+              onClick={onConfirmGems}
+              data-confirm-gems="true"
+            >
+              보석 가져오기
+            </button>
 
-          <button
-            type="button"
-            className="floating-cancel-btn"
-            onClick={() => setSelectedGems([])}
-          >
-            취소
-          </button>
+            <button
+              type="button"
+              className="floating-cancel-btn"
+              onClick={() => setSelectedGems([])}
+            >
+              취소
+            </button>
+          </div>
         </div>
       )}
 
