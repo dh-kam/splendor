@@ -1604,13 +1604,14 @@ export default function App() {
     gameState?.status === 'playing' &&
     gameState?.roomId !== 'victory_demo';
   const showExitConfirm = Boolean(confirmExit && needsExitConfirm);
+  const showRestartConfirm = Boolean(confirmRestart && canControlActiveRoom);
   const isSoloPvePlaying =
     viewMode === 'sandbox' &&
     sandboxMode === 'pve' &&
     gameState?.status === 'playing' &&
     gameState?.roomId !== 'victory_demo';
   const shouldPauseTurnClock = Boolean(
-    isSoloPvePlaying && isHumanActiveClock && (inspectCard || showExitConfirm)
+    isSoloPvePlaying && isHumanActiveClock && (inspectCard || showExitConfirm || showRestartConfirm)
   );
   const isTurnUrgent =
     !isTurnClockPaused &&
@@ -3201,6 +3202,57 @@ export default function App() {
     ? resolveLiveInspectCard(gameState, tabletopModalPlayer, inspectCard)
     : null;
 
+  const executeExplicitRestart = () => {
+    clearPendingAction();
+    pendingExplicitResetRef.current = true;
+    autoCancelCooldownRef.current = false;
+    pendingAutoCancelRef.current = false;
+    setConfirmRestart(false);
+    setConfirmExit(false);
+    setSelectedGems([]);
+    setReturnSelection({ ...EMPTY_RETURN_SELECTION });
+    setInspectCard(null);
+    socket.emit('restart-game', {
+      trigger: 'explicit-user-restart',
+      explicitConfirm: true,
+      roomCode: activeRoomCode || undefined,
+      roomId: viewMode === 'sandbox' ? sandboxRoomIdRef.current : undefined,
+      playerId,
+      hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+    });
+  };
+
+  const executeReturnToSetup = () => {
+    clearPendingAction();
+    autoCancelCooldownRef.current = false;
+    pendingAutoCancelRef.current = false;
+    setSelectedGems([]);
+    setReturnSelection({ ...EMPTY_RETURN_SELECTION });
+    setInspectCard(null);
+    setOpponentWhisper(null);
+    setShowChronicle(false);
+    setShowSoundPanel(false);
+    setConfirmRestart(false);
+    setConfirmExit(false);
+    setShowMcpDrawer(false);
+    setMcpRoomInfo(null);
+    if (viewMode === 'sandbox') {
+      socket.emit('leave-sandbox');
+    } else if (viewMode === 'tv') {
+      socket.emit('leave-tv');
+    } else if (viewMode === 'agent' || partyRoomCodeRef.current) {
+      socket.emit('leave-party-room');
+    }
+    partyRoomCodeRef.current = '';
+    setPartyRoomCode('');
+    startingSandboxRef.current = false;
+    pendingSandboxStartPayloadRef.current = null;
+    prevStateRef.current = null;
+    setGameState(null);
+    viewModeRef.current = 'selector';
+    setViewMode('selector');
+  };
+
   return (
     <div
       className={`steam-tabletop ${isCastReceiver ? 'is-cast-receiver' : ''} ${interactiveBoard && selectedGems.length > 0 ? 'has-gem-pick' : ''}`}
@@ -3559,40 +3611,8 @@ export default function App() {
       )}
 
       {/* BOTTOM HORIZONTAL MERCHANT DOCK */}
-      {(() => {
-        const executeReturnToSetup = () => {
-          clearPendingAction();
-          autoCancelCooldownRef.current = false;
-          pendingAutoCancelRef.current = false;
-          setSelectedGems([]);
-          setReturnSelection({ ...EMPTY_RETURN_SELECTION });
-          setInspectCard(null);
-          setOpponentWhisper(null);
-          setShowChronicle(false);
-          setShowSoundPanel(false);
-          setConfirmRestart(false);
-          setConfirmExit(false);
-          setShowMcpDrawer(false);
-          setMcpRoomInfo(null);
-          if (viewMode === 'sandbox') {
-            socket.emit('leave-sandbox');
-          } else if (viewMode === 'tv') {
-            socket.emit('leave-tv');
-          } else if (viewMode === 'agent' || partyRoomCodeRef.current) {
-            socket.emit('leave-party-room');
-          }
-          partyRoomCodeRef.current = '';
-          setPartyRoomCode('');
-          startingSandboxRef.current = false;
-          pendingSandboxStartPayloadRef.current = null;
-          prevStateRef.current = null;
-          setGameState(null);
-          viewModeRef.current = 'selector';
-          setViewMode('selector');
-        };
-        return (
       <footer
-        className={`steam-bottom-dock ${dockIsCurrent && gameState.status === 'playing' ? 'is-my-turn' : ''} ${dockIsCurrent && isTurnUrgent ? 'is-urgent' : ''} ${dockMerchant?.autoMode && !dockMerchant?.isAi ? 'is-auto-mode' : ''} ${showExitConfirm ? 'has-exit-confirm' : ''}`}
+        className={`steam-bottom-dock ${dockIsCurrent && gameState.status === 'playing' ? 'is-my-turn' : ''} ${dockIsCurrent && isTurnUrgent ? 'is-urgent' : ''} ${dockMerchant?.autoMode && !dockMerchant?.isAi ? 'is-auto-mode' : ''}`}
         aria-label="내 상인 트레이"
         data-dock-merchant={dockMerchant?.id || ''}
         data-dock-auto={dockMerchant?.autoMode && !dockMerchant?.isAi ? 'true' : 'false'}
@@ -3603,37 +3623,6 @@ export default function App() {
           inset={3}
           urgent={Boolean(dockIsCurrent && isTurnUrgent)}
         />
-
-        {showExitConfirm && (
-          <div
-            className="dock-confirm-inline is-exit-confirm"
-            role="region"
-            aria-label="설정 화면 이동 확인"
-            data-confirm-exit="true"
-          >
-            <span className="dock-confirm-message">
-              게임을 종료하고 설정으로 돌아갈까요? 진행 상황이 사라집니다.
-            </span>
-            <div className="dock-confirm-actions">
-              <button
-                type="button"
-                className="dock-confirm-yes"
-                data-confirm-exit-yes="true"
-                onClick={executeReturnToSetup}
-              >
-                확인
-              </button>
-              <button
-                type="button"
-                className="dock-confirm-no"
-                data-confirm-exit-no="true"
-                onClick={() => setConfirmExit(false)}
-              >
-                취소
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Dock Left: Merchant Portrait & Prestige Medal */}
         {dockMerchant ? (
@@ -3970,57 +3959,23 @@ export default function App() {
 
           {!isCastReceiver && (
             <>
-              {canControlActiveRoom &&
-                (confirmRestart ? (
-                  <div className="dock-confirm-inline">
-                    <span>재시작?</span>
-                    <button
-                      type="button"
-                      className="dock-confirm-yes"
-                      onClick={() => {
-                        clearPendingAction();
-                        pendingExplicitResetRef.current = true;
-                        autoCancelCooldownRef.current = false;
-                        pendingAutoCancelRef.current = false;
-                        setConfirmRestart(false);
-                        setConfirmExit(false);
-                        setSelectedGems([]);
-                        setReturnSelection({ ...EMPTY_RETURN_SELECTION });
-                        setInspectCard(null);
-                        socket.emit('restart-game', {
-                          trigger: 'explicit-user-restart',
-                          explicitConfirm: true,
-                          roomCode: activeRoomCode || undefined,
-                          roomId: viewMode === 'sandbox' ? sandboxRoomIdRef.current : undefined,
-                          playerId,
-                          hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
-                        });
-                      }}
-                    >
-                      확인
-                    </button>
-                    <button
-                      type="button"
-                      className="dock-confirm-no"
-                      onClick={() => setConfirmRestart(false)}
-                    >
-                      취소
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="dock-icon-btn"
-                    onClick={() => {
-                      setConfirmExit(false);
-                      setConfirmRestart(true);
-                    }}
-                    title="새 게임 다시 시작"
-                    aria-label="새 게임 다시 시작"
-                  >
-                    <RotateCcw size={18} />
-                  </button>
-                ))}
+              {canControlActiveRoom && (
+                <button
+                  type="button"
+                  className={`dock-icon-btn ${showRestartConfirm ? 'is-active' : ''}`}
+                  aria-expanded={showRestartConfirm}
+                  onClick={() => {
+                    setConfirmExit(false);
+                    setShowSoundPanel(false);
+                    setShowChronicle(false);
+                    setConfirmRestart((prev) => !prev);
+                  }}
+                  title="새 게임 다시 시작"
+                  aria-label="새 게임 다시 시작"
+                >
+                  <RotateCcw size={18} />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -4045,8 +4000,72 @@ export default function App() {
           )}
         </div>
       </footer>
-        );
-      })()}
+
+      {/* RESTART / EXIT CONFIRMATION OVERLAY MODAL (never shifts board or dock layout) */}
+      {(showRestartConfirm || showExitConfirm) && (
+        <div
+          className="steam-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={showRestartConfirm ? '새 게임 다시 시작 확인' : '설정 화면 이동 확인'}
+          data-confirm-restart={showRestartConfirm ? 'true' : undefined}
+          data-confirm-exit={showExitConfirm ? 'true' : undefined}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setConfirmRestart(false);
+              setConfirmExit(false);
+            }
+          }}
+        >
+          <div className="steam-modal-card dock-confirm-modal">
+            <div className="modal-header-row">
+              <h2 className="modal-title">
+                {showRestartConfirm ? '새 게임 다시 시작' : '설정 화면으로 돌아가기'}
+              </h2>
+              <button
+                type="button"
+                className="dock-icon-btn"
+                style={{ width: 30, height: 30 }}
+                onClick={() => {
+                  setConfirmRestart(false);
+                  setConfirmExit(false);
+                }}
+                aria-label="창 닫기"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="dock-confirm-modal-message">
+              {showRestartConfirm
+                ? '현재 게임을 초기화하고 새 게임을 시작할까요? 진행 상황이 사라집니다.'
+                : '게임을 종료하고 설정으로 돌아갈까요? 진행 상황이 사라집니다.'}
+            </p>
+            <div className="dock-confirm-modal-actions">
+              <button
+                type="button"
+                className="dock-confirm-modal-yes"
+                data-confirm-restart-yes={showRestartConfirm ? 'true' : undefined}
+                data-confirm-exit-yes={showExitConfirm ? 'true' : undefined}
+                onClick={showRestartConfirm ? executeExplicitRestart : executeReturnToSetup}
+              >
+                확인
+              </button>
+              <button
+                type="button"
+                className="dock-confirm-modal-no"
+                data-confirm-restart-no={showRestartConfirm ? 'true' : undefined}
+                data-confirm-exit-no={showExitConfirm ? 'true' : undefined}
+                onClick={() => {
+                  setConfirmRestart(false);
+                  setConfirmExit(false);
+                }}
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CARD DETAIL / ACTION MODAL */}
       {inspectCard && liveTabletopInspectCard && (

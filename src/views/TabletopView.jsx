@@ -666,36 +666,18 @@ export function TabletopView({
 
           {!isCastReceiver && (
             <>
-              {canControlActiveRoom &&
-                (confirmRestart ? (
-                  <div className="dock-confirm-inline">
-                    <span>재시작?</span>
-                    <button
-                      type="button"
-                      className="dock-confirm-yes"
-                      onClick={onExplicitRestart}
-                    >
-                      확인
-                    </button>
-                    <button
-                      type="button"
-                      className="dock-confirm-no"
-                      onClick={() => setConfirmRestart(false)}
-                    >
-                      취소
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="dock-icon-btn"
-                    onClick={() => setConfirmRestart(true)}
-                    title="새 게임 다시 시작"
-                    aria-label="새 게임 다시 시작"
-                  >
-                    <RotateCcw size={18} />
-                  </button>
-                ))}
+              {canControlActiveRoom && (
+                <button
+                  type="button"
+                  className={`dock-icon-btn ${confirmRestart ? 'is-active' : ''}`}
+                  aria-expanded={confirmRestart}
+                  onClick={() => setConfirmRestart((prev) => !prev)}
+                  title="새 게임 다시 시작"
+                  aria-label="새 게임 다시 시작"
+                >
+                  <RotateCcw size={18} />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -710,6 +692,55 @@ export function TabletopView({
           )}
         </div>
       </footer>
+
+      {canControlActiveRoom && confirmRestart && (
+        <div
+          className="steam-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="새 게임 다시 시작 확인"
+          data-confirm-restart="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmRestart(false);
+          }}
+        >
+          <div className="steam-modal-card dock-confirm-modal">
+            <div className="modal-header-row">
+              <h2 className="modal-title">새 게임 다시 시작</h2>
+              <button
+                type="button"
+                className="dock-icon-btn"
+                style={{ width: 30, height: 30 }}
+                onClick={() => setConfirmRestart(false)}
+                aria-label="창 닫기"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="dock-confirm-modal-message">
+              현재 게임을 초기화하고 새 게임을 시작할까요? 진행 상황이 사라집니다.
+            </p>
+            <div className="dock-confirm-modal-actions">
+              <button
+                type="button"
+                className="dock-confirm-modal-yes"
+                data-confirm-restart-yes="true"
+                onClick={onExplicitRestart}
+              >
+                확인
+              </button>
+              <button
+                type="button"
+                className="dock-confirm-modal-no"
+                data-confirm-restart-no="true"
+                onClick={() => setConfirmRestart(false)}
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CARD DETAIL / ACTION MODAL */}
       {inspectCard && (() => {
