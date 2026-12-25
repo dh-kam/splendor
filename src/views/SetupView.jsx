@@ -11,6 +11,7 @@ import {
   Clock,
   Radio,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import { SplendorEmblem } from '../components/SplendorVisuals';
 import { VelvetAmbience } from '../components/TabletopEffects';
@@ -18,17 +19,16 @@ import { SetupPortraitCard } from '../components/SetupPortraitCard';
 import { SetupRenaissanceBackdrop } from '../components/SetupRenaissanceBackdrop';
 import { AudioControlStrip } from '../components/AudioControlStrip';
 import { ReplayModal } from '../components/ReplayModal';
-import { PORTRAITS } from '../utils/gemMeta';
+import { AgentSettingsModal } from '../components/AgentSettingsModal';
+import { PORTRAITS, pub } from '../utils/gemMeta';
 import { MAX_PARTY_PLAYERS, sanitizeRoomCodeInput } from '../utils/castBridge';
-
-const pubVideo = (file) => `${import.meta.env.BASE_URL}videos/${file}`;
 
 const SETUP_SPEC_SEATS = [
   {
     name: '로렌초',
     role: 'AI 상인',
     img: PORTRAITS.lorenzo,
-    videoSrc: pubVideo('portrait_lorenzo_gesture.mp4'),
+    videoSrc: pub('videos/portrait_lorenzo_gesture.mp4'),
     portraitPos: '50% 40%',
     isHuman: false,
   },
@@ -36,7 +36,7 @@ const SETUP_SPEC_SEATS = [
     name: '베아트리체',
     role: 'AI 상인',
     img: PORTRAITS.beatrice,
-    videoSrc: pubVideo('portrait_beatrice_gesture.mp4?v=3'),
+    videoSrc: pub('videos/portrait_beatrice_gesture.mp4?v=3'),
     portraitPos: '50% 22%',
     isHuman: false,
   },
@@ -44,7 +44,7 @@ const SETUP_SPEC_SEATS = [
     name: '코시모',
     role: 'AI 상인',
     img: PORTRAITS.cosimo,
-    videoSrc: pubVideo('portrait_cosimo_gesture.mp4'),
+    videoSrc: pub('videos/portrait_cosimo_gesture.mp4'),
     portraitPos: '50% 28%',
     isHuman: false,
   },
@@ -63,7 +63,7 @@ const SETUP_PVE_SEATS = [
     name: '베네치아 상인',
     role: '플레이어',
     img: PORTRAITS.player,
-    videoSrc: pubVideo('portrait_player_gesture.mp4'),
+    videoSrc: pub('videos/portrait_player_gesture.mp4'),
     portraitPos: '50% 24%',
     isHuman: true,
   },
@@ -71,7 +71,7 @@ const SETUP_PVE_SEATS = [
     name: '로렌초',
     role: 'AI 상인',
     img: PORTRAITS.lorenzo,
-    videoSrc: pubVideo('portrait_lorenzo_gesture.mp4'),
+    videoSrc: pub('videos/portrait_lorenzo_gesture.mp4'),
     portraitPos: '50% 40%',
     isHuman: false,
   },
@@ -79,7 +79,7 @@ const SETUP_PVE_SEATS = [
     name: '베아트리체',
     role: 'AI 상인',
     img: PORTRAITS.beatrice,
-    videoSrc: pubVideo('portrait_beatrice_gesture.mp4?v=3'),
+    videoSrc: pub('videos/portrait_beatrice_gesture.mp4?v=3'),
     portraitPos: '50% 22%',
     isHuman: false,
   },
@@ -87,7 +87,7 @@ const SETUP_PVE_SEATS = [
     name: '코시모',
     role: 'AI 상인',
     img: PORTRAITS.cosimo,
-    videoSrc: pubVideo('portrait_cosimo_gesture.mp4'),
+    videoSrc: pub('videos/portrait_cosimo_gesture.mp4'),
     portraitPos: '50% 28%',
     isHuman: false,
   },
@@ -104,6 +104,12 @@ export function SetupView({
   setPlayerName,
   joinRoomInput,
   setJoinRoomInput,
+  agentRegistry,
+  onRegistryUpdated,
+  seatProfileMap,
+  onAssignSeatProfile,
+  showAgentSettings,
+  setShowAgentSettings,
   agentSeats,
   agentTimeoutMs,
   setAgentTimeoutMs,
@@ -125,6 +131,7 @@ export function SetupView({
   const [spotlightSeatIdx, setSpotlightSeatIdx] = useState(null);
   const spotlightRestTimerRef = useRef(null);
   const lastSpotlightSeatRef = useRef(-1);
+  const startButtonPointerRef = useRef(null);
 
   // Title-screen portrait spotlight scheduler: starts static, highlights one card at a time
   useEffect(() => {
@@ -178,6 +185,17 @@ export function SetupView({
   const nobleRuleCount = setupCount === 4 ? 5 : 4;
   const gemRuleCount = setupCount === 4 ? 7 : 5;
   const seatConfigs = setupTab === 'spec' ? SETUP_SPEC_SEATS : SETUP_PVE_SEATS;
+  const assignableSandboxProfiles = (agentRegistry?.profiles || []).filter(
+    (p) => p.verified && (p.provider === 'builtin' || p.provider === 'gemini')
+  );
+  const verifiedGeminiProfiles = assignableSandboxProfiles.filter((p) => p.provider === 'gemini');
+  const hasVerifiedGemini = verifiedGeminiProfiles.length > 0;
+  const modeKey = setupTab === 'spec' ? 'spec' : 'pve';
+
+  const triggerLaunch = () => {
+    startButtonPointerRef.current = null;
+    onLaunchSandboxGame(modeKey, setupCount);
+  };
 
   return (
     <main className="setup-stage">
@@ -192,6 +210,8 @@ export function SetupView({
       <AudioControlStrip
         variant="setup"
         audio={audio}
+        onOpenAgentSettings={() => setShowAgentSettings(true)}
+        verifiedGeminiCount={verifiedGeminiProfiles.length}
         onOpenReplayArchive={onOpenReplayArchive}
       />
 
@@ -338,32 +358,59 @@ export function SetupView({
                   <div className="mcp-seat-type-group" role="group" aria-label={`${idx + 1}번 좌석 유형`}>
                     {[
                       { id: 'human', label: '플레이어', Icon: User },
+                      { id: 'gemini-agent', label: 'Gemini AI', Icon: Sparkles },
                       { id: 'mcp-agent', label: 'MCP AI', Icon: Bot },
                       { id: 'builtin-ai', label: '내장 AI', Icon: Cpu },
-                    ].map(({ id, label, Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`mcp-type-btn ${seat.seatType === id ? 'is-active' : ''}`}
-                        onClick={() => onUpdateAgentSeat(idx, { seatType: id })}
-                      >
-                        <Icon size={13} aria-hidden="true" />
-                        <span>{label}</span>
-                      </button>
-                    ))}
+                    ].map(({ id, label, Icon }) => {
+                      const disabledGemini = id === 'gemini-agent' && !hasVerifiedGemini;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`mcp-type-btn ${seat.seatType === id ? 'is-active' : ''}`}
+                          disabled={disabledGemini}
+                          title={disabledGemini ? '상단 [AI 설정]에서 Gemini 동작 검증 후 선택 가능' : label}
+                          onClick={() => onUpdateAgentSeat(idx, { seatType: id })}
+                        >
+                          <Icon size={13} aria-hidden="true" />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <input
-                    type="text"
-                    className="mcp-seat-name-input"
-                    maxLength={20}
-                    value={seat.seatType === 'human' && idx === 0 && !seat.name ? playerName : seat.name}
-                    onChange={(e) => {
-                      if (seat.seatType === 'human' && idx === 0) setPlayerName(e.target.value);
-                      onUpdateAgentSeat(idx, { name: e.target.value });
-                    }}
-                    placeholder={seat.seatType === 'human' ? '플레이어 이름' : '에이전트 이름'}
-                    aria-label={`${idx + 1}번 좌석 이름`}
-                  />
+                  {seat.seatType === 'gemini-agent' && hasVerifiedGemini ? (
+                    <select
+                      className="mcp-seat-name-input"
+                      value={seat.profileId || verifiedGeminiProfiles[0]?.id || ''}
+                      aria-label={`${idx + 1}번 좌석 검증된 Gemini 프로필`}
+                      onChange={(e) => {
+                        const picked = verifiedGeminiProfiles.find((p) => p.id === e.target.value);
+                        onUpdateAgentSeat(idx, {
+                          profileId: e.target.value,
+                          name: picked?.name || seat.name,
+                        });
+                      }}
+                    >
+                      {verifiedGeminiProfiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          ✓ {p.name} ({p.model})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      className="mcp-seat-name-input"
+                      maxLength={20}
+                      value={seat.seatType === 'human' && idx === 0 && !seat.name ? playerName : seat.name}
+                      onChange={(e) => {
+                        if (seat.seatType === 'human' && idx === 0) setPlayerName(e.target.value);
+                        onUpdateAgentSeat(idx, { name: e.target.value });
+                      }}
+                      placeholder={seat.seatType === 'human' ? '플레이어 이름' : '에이전트 이름'}
+                      aria-label={`${idx + 1}번 좌석 이름`}
+                    />
+                  )}
                   {agentSeats.length > 2 && (
                     <button
                       type="button"
@@ -456,6 +503,11 @@ export function SetupView({
                 onRequestSpotlight={handleRequestSpotlight}
                 playerName={seat.isHuman ? playerName : undefined}
                 onPlayerNameChange={seat.isHuman ? setPlayerName : undefined}
+                assignedProfileId={seatProfileMap[`${modeKey}:${idx}`] || 'builtin-guild'}
+                verifiedProfiles={assignableSandboxProfiles}
+                hasVerifiedGemini={hasVerifiedGemini}
+                onAssignProfile={onAssignSeatProfile}
+                onOpenAgentSettings={() => setShowAgentSettings(true)}
               />
             ))}
 
@@ -469,6 +521,11 @@ export function SetupView({
                 onSpotlightComplete={handleSpotlightComplete}
                 onRequestSpotlight={handleRequestSpotlight}
                 onRemoveSeat={handleRemoveFourthSeat}
+                assignedProfileId={seatProfileMap[`${modeKey}:3`] || 'builtin-guild'}
+                verifiedProfiles={assignableSandboxProfiles}
+                hasVerifiedGemini={hasVerifiedGemini}
+                onAssignProfile={onAssignSeatProfile}
+                onOpenAgentSettings={() => setShowAgentSettings(true)}
               />
             ) : (
               <button
@@ -524,7 +581,28 @@ export function SetupView({
               type="button"
               className="btn-gilded-primary"
               data-start="true"
-              onClick={() => onLaunchSandboxGame(setupTab === 'spec' ? 'spec' : 'pve', setupCount)}
+              onPointerDown={(e) => {
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                startButtonPointerRef.current = {
+                  pointerId: e.pointerId,
+                  x: e.clientX,
+                  y: e.clientY,
+                };
+              }}
+              onPointerCancel={() => {
+                startButtonPointerRef.current = null;
+              }}
+              onPointerUp={(e) => {
+                const down = startButtonPointerRef.current;
+                startButtonPointerRef.current = null;
+                if (!down || down.pointerId !== e.pointerId) return;
+                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+                if (dist <= 14) {
+                  triggerLaunch();
+                }
+              }}
+              onClick={triggerLaunch}
             >
               {setupTab === 'spec' ? 'AI 대전 관전 시작' : '게임 시작'}
             </button>
@@ -546,6 +624,15 @@ export function SetupView({
           initialMatchId={replayInitialMatchId}
           staticMode={staticMode}
           onClose={onCloseReplayModal}
+        />
+      )}
+
+      {showAgentSettings && (
+        <AgentSettingsModal
+          apiOrigin={serverOrigin}
+          registry={agentRegistry}
+          onRegistryUpdated={onRegistryUpdated}
+          onClose={() => setShowAgentSettings(false)}
         />
       )}
     </main>

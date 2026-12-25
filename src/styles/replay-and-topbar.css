@@ -1,0 +1,814 @@
+/* ==========================================================================
+   6. MatchReplay Interactive Visual Board Theater
+   ========================================================================== */
+.steam-modal-card.replay-theater-shell,
+.replay-theater-shell {
+  width: min(1240px, 96vw);
+  max-width: 1240px;
+  height: min(860px, 92vh);
+  max-height: 92vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.replay-theater-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.replay-header-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.replay-header-meta {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.replay-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.replay-theater-grid {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.replay-empty-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.replay-empty-cta {
+  width: 100%;
+  font-size: 0.8rem;
+  padding: 9px 10px;
+}
+
+.replay-empty-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  padding: 24px;
+  text-align: center;
+}
+
+.replay-stage-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.replay-step-summary {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.replay-board-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Playback Transport Deck */
+.replay-playback-deck {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(15, 7, 19, 0.84);
+  border: 1px solid rgba(226, 189, 109, 0.28);
+}
+
+.replay-transport-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.replay-ctrl-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid rgba(226, 189, 109, 0.3);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.replay-ctrl-btn:hover:not(:disabled) {
+  border-color: var(--gold-bright);
+  background: rgba(226, 189, 109, 0.16);
+}
+
+.replay-ctrl-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.replay-ctrl-btn.is-primary {
+  width: 36px;
+  border-color: rgba(226, 189, 109, 0.65);
+  background: linear-gradient(180deg, rgba(226, 189, 109, 0.28) 0%, rgba(164, 118, 42, 0.28) 100%);
+  color: #fff8de;
+}
+
+.replay-ctrl-btn.is-primary.is-playing {
+  border-color: #ffe28c;
+  background: linear-gradient(180deg, rgba(226, 189, 109, 0.42) 0%, rgba(164, 118, 42, 0.38) 100%);
+}
+
+.replay-speed-btn {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(226, 189, 109, 0.28);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--gold-bright);
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.replay-speed-btn:hover {
+  border-color: var(--gold-bright);
+}
+
+.replay-scrubber-track-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 100px;
+}
+
+.replay-tp-markers {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: -4px;
+  height: 5px;
+  pointer-events: none;
+}
+
+.replay-tp-dot {
+  position: absolute;
+  top: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f5b95b;
+  transform: translateX(-50%);
+}
+
+/* Turn Action & Rationale Banner */
+.replay-action-banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(20, 10, 26, 0.86);
+  border: 1px solid rgba(226, 189, 109, 0.32);
+}
+
+.replay-action-layout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.replay-action-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.replay-action-headline {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.88rem;
+  color: var(--gold-bright);
+}
+
+.replay-action-sub {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.replay-action-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.replay-actor-name {
+  font-weight: 800;
+  color: var(--gold-bright);
+}
+
+.replay-action-text {
+  font-size: 0.94rem;
+  color: #fff8e2;
+  line-height: 1.35;
+}
+
+.replay-rationale-inline {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-primary);
+  line-height: 1.42;
+}
+
+.replay-rationale-prefix {
+  color: #9ecbff;
+  font-weight: 700;
+}
+
+.replay-flags-inline {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.replay-flag-text.is-flag-missed-high-pv-buy,
+.replay-flag-text.is-flag-gem-cap-overflow,
+.replay-flag-text.is-flag-timeout-auto {
+  color: #ffb8b8;
+}
+
+.replay-commentary-inline {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 3px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(226, 189, 109, 0.09);
+  border: 1px solid rgba(226, 189, 109, 0.24);
+  font-size: 0.78rem;
+  color: #f6e7c3;
+  line-height: 1.4;
+}
+
+.replay-commentary-inline svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--gold-bright);
+}
+
+.replay-action-card-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.replay-preview-caption {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--gold-primary);
+}
+
+.replay-mini-card-scale .steam-dev-card.is-compact {
+  width: 60px;
+  height: 82px;
+}
+
+/* Visual Splendor Board + Player Roster Split */
+.replay-visual-table-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: 14px;
+  align-items: start;
+}
+
+.replay-visual-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background:
+    radial-gradient(circle at 50% 20%, rgba(56, 28, 68, 0.55) 0%, rgba(16, 9, 22, 0.92) 78%);
+  border: 1px solid rgba(226, 189, 109, 0.28);
+}
+
+.replay-zone-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--gold-primary);
+  letter-spacing: 0.02em;
+}
+
+/* Bank Gem Strip */
+.replay-bank-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid rgba(226, 189, 109, 0.18);
+  flex-wrap: wrap;
+}
+
+.replay-bank-gems {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.replay-bank-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(12, 6, 16, 0.72);
+  border: 1px solid rgba(226, 189, 109, 0.22);
+  transition: transform 180ms ease, border-color 180ms ease;
+}
+
+.replay-bank-slot.is-empty {
+  opacity: 0.45;
+}
+
+.replay-bank-slot.is-changed {
+  border-color: var(--gold-bright);
+  background: rgba(226, 189, 109, 0.14);
+}
+
+.replay-bank-count {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.replay-delta-num {
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.replay-delta-num.is-plus,
+.replay-econ-delta.is-plus {
+  color: #8be7b2;
+}
+
+.replay-delta-num.is-minus,
+.replay-econ-delta.is-minus {
+  color: #ff9f8c;
+}
+
+/* 3-Tier Development Card Market */
+.replay-market-tiers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.replay-tier-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.replay-deck-tile {
+  height: 98px;
+  border-radius: 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1.5px solid rgba(226, 189, 109, 0.38);
+  color: #fff6dc;
+}
+
+.replay-deck-tile.tier-3 {
+  background: linear-gradient(160deg, #274074 0%, #162447 100%);
+}
+
+.replay-deck-tile.tier-2 {
+  background: linear-gradient(160deg, #8b6024 0%, #4b3110 100%);
+}
+
+.replay-deck-tile.tier-1 {
+  background: linear-gradient(160deg, #225c42 0%, #103324 100%);
+}
+
+.replay-deck-roman {
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.replay-deck-left {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.replay-tier-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.replay-board-card-slot {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 9px;
+  transition: transform 180ms ease;
+}
+
+.replay-board-card-slot .steam-dev-card.is-compact {
+  width: 100%;
+  max-width: 88px;
+  height: 102px;
+}
+
+.replay-board-card-slot.is-newly-dealt-slot {
+  box-shadow: 0 0 0 2px #f5d07a, 0 0 14px rgba(245, 208, 122, 0.38);
+  transform: translateY(-2px);
+}
+
+.replay-new-label {
+  position: absolute;
+  top: -7px;
+  right: 4px;
+  z-index: 4;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e2bd6d;
+  color: #1c101b;
+  font-size: 0.64rem;
+  font-weight: 900;
+  line-height: 1.25;
+}
+
+.replay-card-empty {
+  height: 102px;
+  border-radius: 7px;
+  border: 1px dashed rgba(226, 189, 109, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+/* Nobles Strip */
+.replay-nobles-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(226, 189, 109, 0.18);
+}
+
+.replay-nobles-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.replay-noble-claimed-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #ffe28c;
+}
+
+.replay-nobles-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.replay-noble-slot .steam-noble-tile.is-compact {
+  --noble-size: 62px;
+}
+
+/* Reconstructed Player Roster Column */
+.replay-players-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.replay-players-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.replay-player-panel {
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(16, 8, 21, 0.84);
+  border: 1px solid rgba(226, 189, 109, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.replay-player-panel.is-actor {
+  border-color: var(--gold-bright);
+  background: rgba(226, 189, 109, 0.12);
+}
+
+.replay-player-panel.is-winner {
+  border-color: #ffe28c;
+  box-shadow: 0 0 14px rgba(226, 189, 109, 0.22);
+}
+
+.replay-player-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.replay-player-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid rgba(226, 189, 109, 0.45);
+  flex-shrink: 0;
+}
+
+.replay-player-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.replay-player-name-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.replay-player-name {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.replay-player-sub {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+  margin-top: 1px;
+}
+
+.replay-player-pv {
+  min-width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #fff2c4 0%, #d4a448 65%, #84591a 100%);
+  color: #1c101b;
+  font-weight: 900;
+  font-size: 0.88rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.replay-player-econ {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.replay-econ-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.replay-econ-delta {
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+@media (max-width: 1080px) {
+  .replay-theater-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .replay-match-list {
+    border-right: none;
+    border-bottom: 1px solid rgba(226, 189, 109, 0.24);
+    padding-right: 0;
+    padding-bottom: 8px;
+    max-height: 136px;
+  }
+
+  .replay-visual-table-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .replay-players-stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .replay-theater-shell {
+    padding: 12px;
+    max-height: 94vh;
+  }
+
+  .replay-playback-deck {
+    flex-wrap: wrap;
+  }
+
+  .replay-tier-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .replay-board-card-slot .steam-dev-card.is-compact {
+    height: 86px;
+  }
+
+  .replay-deck-tile {
+    height: 86px;
+  }
+}
+
+/* =========================================================
+   IN-GAME TOP AUDIO BAR (BGM / SFX / SOUND THEME)
+========================================================= */
+.tabletop-top-bar {
+  position: relative;
+  z-index: 35;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(6px, env(safe-area-inset-top)) 16px 4px;
+  min-height: var(--top-bar-h, 40px);
+  pointer-events: none;
+}
+
+.tabletop-top-bar-left,
+.tabletop-top-audio-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.tabletop-audio-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(226, 189, 109, 0.45);
+  background: rgba(25, 13, 28, 0.84);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.44);
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease, opacity 0.16s ease;
+}
+
+.tabletop-audio-pill:hover,
+.tabletop-audio-pill.is-active {
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
+  background: rgba(54, 31, 52, 0.92);
+}
+
+.tabletop-audio-pill.is-off {
+  border-color: rgba(226, 189, 109, 0.24);
+  color: var(--ink-muted);
+  opacity: 0.82;
+}
+
+.tabletop-audio-pill.is-off:hover {
+  opacity: 1;
+  color: var(--ink-primary);
+  border-color: rgba(226, 189, 109, 0.55);
+}
+
+.tv-room-code-badge.is-inline {
+  position: static;
+  top: auto;
+  right: auto;
+  pointer-events: auto;
+}
+
+.mobile-top-audio-strip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+@media (max-width: 680px) {
+  .tabletop-top-bar {
+    padding: max(4px, env(safe-area-inset-top)) 8px 2px;
+    min-height: 32px;
+  }
+
+  .tabletop-audio-pill {
+    padding: 4px 8px;
+    font-size: 0.7rem;
+    gap: 4px;
+  }
+
+  .sound-theme-popover.is-corner {
+    top: max(44px, env(safe-area-inset-top));
+    right: 10px;
+    left: 10px;
+    width: auto;
+    max-width: 370px;
+    margin: 0 auto;
+    max-height: min(460px, calc(100vh - 56px));
+    max-height: min(460px, calc(100dvh - 56px));
+  }
+
+  .sound-theme-popover.is-dock {
+    top: auto;
+    right: 10px;
+    left: 10px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto;
+    max-width: 370px;
+    margin: 0 auto;
+    max-height: min(460px, calc(100vh - 24px));
+    max-height: min(460px, calc(100dvh - 24px));
+  }
+
+  .sound-popover-header {
+    padding: 10px 14px;
+  }
+
+  .sound-popover-body {
+    padding: 12px 14px 14px;
+    gap: 11px;
+  }
+}

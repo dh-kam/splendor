@@ -358,12 +358,13 @@ export function MobileControllerView({
                 })}
               </div>
               {selectedGems.length > 0 && (
-                <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+                <div className="mobile-gem-confirm-bar">
                   <button
                     type="button"
                     className="btn-gilded-primary"
                     disabled={!canSubmitGemPick}
                     onClick={onConfirmGems}
+                    data-confirm-gems="true"
                   >
                     보석 가져오기 ({selectedGems.length})
                   </button>

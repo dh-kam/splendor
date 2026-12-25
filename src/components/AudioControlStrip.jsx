@@ -1,4 +1,4 @@
-import { Music, Volume2, VolumeX, SlidersHorizontal, BookOpen } from 'lucide-react';
+import { Music, Volume2, VolumeX, SlidersHorizontal, BookOpen, ShieldCheck } from 'lucide-react';
 import { getSoundTheme } from '../utils/soundThemes';
 import { SoundThemePopover } from './SoundThemePopover';
 
@@ -10,6 +10,8 @@ export function AudioControlStrip({
   variant = 'tabletop', // 'setup' | 'tv-lobby' | 'mobile' | 'tabletop'
   audio,
   onOpenReplayArchive,
+  onOpenAgentSettings,
+  verifiedGeminiCount = 0,
   onSettingsOpenSideEffect,
   renderPopover = true,
   leftSlot = null,
@@ -65,9 +67,24 @@ export function AudioControlStrip({
     ) : null;
 
   if (variant === 'setup') {
+    const hasVerifiedGemini = verifiedGeminiCount > 0;
     return (
       <>
         <div className="setup-sound-corner-group">
+          {typeof onOpenAgentSettings === 'function' && (
+            <button
+              type="button"
+              className={`setup-sound-corner-btn ${hasVerifiedGemini ? 'is-active' : ''}`}
+              onClick={onOpenAgentSettings}
+              data-testid="open-agent-settings-btn"
+              aria-label="AI 에이전트 연결 및 동작 검증 설정 열기"
+              title="Gemini API · MCP 에이전트 연결 검증 및 프로필 관리"
+            >
+              <ShieldCheck size={15} />
+              <span>AI 설정{hasVerifiedGemini ? ` (${verifiedGeminiCount})` : ''}</span>
+            </button>
+          )}
+
           {typeof onOpenReplayArchive === 'function' && (
             <button
               type="button"

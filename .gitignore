@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Runtime match replay logs
+data/replays/*.json
+data/replays/.index.lock
+data/replays/*.tmp
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

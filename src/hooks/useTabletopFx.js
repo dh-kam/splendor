@@ -49,7 +49,7 @@ export function useTabletopFx() {
   const [sparkles, setSparkles] = useState([]);
   const [scorePops, setScorePops] = useState([]);
   const [newlyDealtIds, setNewlyDealtIds] = useState([]);
-  const [playerWhispers, setPlayerWhispers] = useState({});
+  const [opponentWhisper, setOpponentWhisper] = useState(null);
   const [scorePulseIds, setScorePulseIds] = useState([]);
   const [fxBanner, setFxBanner] = useState(null);
   const [turnTransition, setTurnTransition] = useState(null);
@@ -321,7 +321,7 @@ export function useTabletopFx() {
         playTurnTransition(isMuted, { isSelf: isSelfTurn, subtle: hasNobleVisit });
         scheduleFxCleanup(() => {
           setTurnTransition((curr) => (curr?.id === tId ? null : curr));
-        }, 1460);
+        }, 900);
 
         if (isSelfTurn) {
           const portraitPos = getCenterRect(
@@ -340,17 +340,22 @@ export function useTabletopFx() {
         }
       }
 
-      // 8. Opponent action whisper bubble
+      // 8. Opponent action whisper banner (rendered in dedicated in-flow notice lane)
       if (fx.actorWhisper && fx.actorWhisper.playerId !== myId) {
         const { playerId: pid, text } = fx.actorWhisper;
-        setPlayerWhispers((curr) => ({ ...curr, [pid]: text }));
+        const actorObj =
+          state.players?.find((p) => p.id === pid) ||
+          prev?.players?.find((p) => p.id === pid);
+        const cleanActorName = (actorObj?.name || '').replace(' (AI)', '').trim();
+        const wId = nextId();
+        setOpponentWhisper({
+          id: wId,
+          playerId: pid,
+          playerName: cleanActorName,
+          text,
+        });
         scheduleFxCleanup(() => {
-          setPlayerWhispers((curr) => {
-            if (curr[pid] !== text) return curr;
-            const copy = { ...curr };
-            delete copy[pid];
-            return copy;
-          });
+          setOpponentWhisper((curr) => (curr?.id === wId ? null : curr));
         }, 2600);
       }
 
@@ -366,13 +371,18 @@ export function useTabletopFx() {
     [scheduleFxCleanup]
   );
 
+  const clearOpponentWhisper = useCallback(() => {
+    setOpponentWhisper(null);
+  }, []);
+
   return {
     flyingChips,
     flyingCards,
     sparkles,
     scorePops,
     newlyDealtIds,
-    playerWhispers,
+    opponentWhisper,
+    clearOpponentWhisper,
     scorePulseIds,
     fxBanner,
     turnTransition,

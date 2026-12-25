@@ -10,6 +10,7 @@ import {
   User,
   Clock,
   Code2,
+  Sparkles,
 } from 'lucide-react';
 
 function maskToken(token) {
@@ -183,6 +184,7 @@ export function McpConnectDrawer({
             {mergedSeats.map((seat) => {
               const seatKey = `seat-${seat.playerId}`;
               const isMcp = seat.seatType === 'mcp-agent';
+              const isGemini = seat.seatType === 'gemini-agent';
               const isAi = seat.seatType === 'builtin-ai';
               return (
                 <div key={seat.playerId} className="mcp-seat-row" data-mcp-seat={seat.playerId}>
@@ -192,6 +194,8 @@ export function McpConnectDrawer({
                       <span className="mcp-seat-name">
                         {isMcp ? (
                           <Bot size={14} color="#e2bd6d" aria-hidden="true" />
+                        ) : isGemini ? (
+                          <Sparkles size={14} color="#f5d07a" aria-hidden="true" />
                         ) : isAi ? (
                           <Cpu size={14} color="#8db6ff" aria-hidden="true" />
                         ) : (
@@ -204,9 +208,11 @@ export function McpConnectDrawer({
                           ? seat.connected
                             ? `연결 완료${seat.agentMeta?.model ? ` · ${seat.agentMeta.model}` : ''}`
                             : 'MCP 에이전트 접속 대기 중 (join_seat)'
-                          : isAi
-                            ? '내장 휴리스틱 AI (자동 진행)'
-                            : '플레이어 좌석'}
+                          : isGemini
+                            ? `Gemini AI 서버 연동${seat.agentMeta?.model ? ` · ${seat.agentMeta.model}` : ''}`
+                            : isAi
+                              ? '내장 휴리스틱 AI (자동 진행)'
+                              : '플레이어 좌석'}
                       </span>
                     </div>
                   </div>

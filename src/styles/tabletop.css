@@ -1,0 +1,1601 @@
+/* =========================================================
+   FULL-BLEED STEAM SPLENDOR TABLETOP
+========================================================= */
+.steam-tabletop {
+  --dock-h: 120px;
+  --top-bar-h: 40px;
+  --notice-lane-h: 44px;
+  --gem-bar-h: 0px;
+  --card-h: clamp(92px, calc((100vh - var(--dock-h) - var(--top-bar-h) - var(--notice-lane-h) - var(--gem-bar-h) - 66px) / 3), 202px);
+  --card-w: calc(var(--card-h) * 0.7246);
+
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.steam-tabletop.has-gem-pick {
+  --gem-bar-h: 46px;
+}
+
+.steam-tabletop.has-gem-pick .steam-bottom-dock .portrait-turn-banner {
+  display: none;
+}
+
+.steam-tabletop.is-cast-receiver {
+  --top-bar-h: 0px;
+}
+
+.steam-playmat {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr) 128px 122px;
+  grid-template-rows: var(--notice-lane-h, 44px) minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 4px;
+  padding: 2px 16px 10px;
+  align-items: center;
+  position: relative;
+  z-index: 5;
+}
+
+.steam-playmat > .steam-opponents-col,
+.steam-playmat > .steam-market-zone,
+.steam-playmat > .steam-chip-bank-col,
+.steam-playmat > .steam-nobles-col {
+  grid-row: 2 / 3;
+}
+
+/* 1. Left Column: Opponent Portrait Plaques */
+.steam-opponents-col {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  min-height: 0;
+}
+
+.steam-opponent-plaque {
+  width: 100%;
+  text-align: left;
+  border-radius: 13px;
+  padding: 10px 11px 9px;
+  background: linear-gradient(180deg, rgba(44, 27, 43, 0.90) 0%, rgba(23, 13, 24, 0.94) 100%);
+  border: 1.5px solid rgba(226, 189, 109, 0.42);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+}
+
+.steam-opponent-plaque.is-clickable:hover {
+  border-color: var(--gold-primary);
+  transform: translateX(2px);
+}
+
+.steam-opponent-plaque.is-active {
+  border-color: var(--gold-bright);
+  box-shadow:
+    0 0 0 2px rgba(255, 240, 196, 0.35),
+    0 0 24px rgba(226, 189, 109, 0.42),
+    0 10px 22px rgba(0, 0, 0, 0.6);
+}
+
+.steam-opponent-plaque.is-inspected {
+  background: linear-gradient(180deg, rgba(64, 41, 61, 0.95) 0%, rgba(33, 19, 34, 0.97) 100%);
+}
+
+.opponent-portrait-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.opponent-avatar-frame {
+  position: relative;
+  width: 52px;
+  height: 58px;
+  border-radius: 26px 26px 8px 8px;
+  overflow: hidden;
+  border: 1.5px solid var(--gold-primary);
+  background: #1b101c;
+  flex-shrink: 0;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.6);
+}
+
+.opponent-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
+.opponent-ai-crest {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(20, 10, 20, 0.84);
+  color: var(--gold-bright);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+}
+
+.opponent-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.opponent-name {
+  display: block;
+  font-family: var(--font-serif-kr);
+  font-size: 1.08rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opponent-substats {
+  display: flex;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.opponent-turn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.opponent-turn-label {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.opponent-economy-strip {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+
+.opp-econ-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.opp-mini-card {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.88rem;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+}
+
+.opp-mini-card.is-spacer {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--gold-primary);
+  font-size: 0.84rem;
+}
+
+.opp-mini-chip {
+  width: 25px;
+  height: 25px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.86rem;
+  font-weight: 700;
+  border: 1.5px solid rgba(255, 255, 255, 0.82);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.opp-mini-card.is-zero,
+.opp-mini-chip.is-zero {
+  opacity: 0.28;
+}
+
+/* 2. Center Zone: 3x5 Development Card Market Directly on Velvet */
+.steam-market-zone {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.steam-tier-row {
+  display: grid;
+  grid-template-columns: repeat(5, var(--card-w));
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 3D Physical Stacked Deck Card */
+.steam-deck-slot {
+  width: var(--card-w);
+  height: var(--card-h);
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: block;
+}
+
+.steam-deck-slot.is-empty {
+  opacity: 0.3;
+}
+
+.steam-deck-body {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  padding: 0;
+  position: relative;
+  overflow: hidden;
+  border: 2px solid rgba(244, 214, 146, 0.82);
+  /* Physical layered white card edge thickness on right & bottom */
+  box-shadow:
+    2px 2px 0 #ebe5da,
+    3px 3px 0 #8a7f74,
+    5px 5px 0 #e5dfd3,
+    6px 6px 0 #7b7065,
+    8px 8px 0 #dad3c6,
+    11px 14px 20px rgba(0, 0, 0, 0.65),
+    inset 0 0 0 1px rgba(255, 245, 210, 0.32);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.steam-deck-slot.is-interactive:hover .steam-deck-body {
+  transform: translate(-2px, -3px);
+  border-color: var(--gold-bright);
+  box-shadow:
+    3px 3px 0 #f2ece2,
+    4px 4px 0 #8a7f74,
+    6px 6px 0 #e5dfd3,
+    7px 7px 0 #7b7065,
+    9px 9px 0 #dad3c6,
+    0 0 20px rgba(242, 214, 146, 0.52),
+    14px 18px 26px rgba(0, 0, 0, 0.74);
+}
+
+.steam-deck-body.tier-3 {
+  background-color: #0d1d38;
+}
+
+.steam-deck-body.tier-2 {
+  background-color: #6b3f0c;
+}
+
+.steam-deck-body.tier-1 {
+  background-color: #17331b;
+}
+
+.steam-deck-art-overlay {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 8px 11px;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 7, 14, 0.08) 0%,
+    rgba(12, 7, 14, 0.04) 48%,
+    rgba(10, 5, 12, 0.56) 100%
+  );
+}
+
+.steam-deck-art-overlay.is-secret-overlay {
+  justify-content: center;
+  padding: 6px;
+}
+
+.steam-deck-count-seal {
+  min-width: 52px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 35%, rgba(36, 20, 34, 0.9) 0%, rgba(16, 8, 17, 0.94) 100%);
+  border: 1.6px solid rgba(244, 214, 146, 0.85);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 245, 210, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.steam-deck-count-seal.is-compact {
+  min-width: 34px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 7px;
+}
+
+.steam-deck-count {
+  display: inline-block;
+  font-family: var(--font-num);
+  font-style: normal;
+  font-weight: 700;
+  font-size: clamp(1.5rem, 2.6vh, 2.05rem);
+  color: #fff8de;
+  -webkit-text-stroke: 2.2px rgba(18, 9, 14, 0.95);
+  paint-order: stroke fill;
+  text-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.85),
+    0 0 10px rgba(255, 232, 172, 0.32);
+  line-height: 1;
+  transform: translateY(0.12em);
+}
+
+.steam-deck-count-seal.is-compact .steam-deck-count {
+  font-size: 0.98rem;
+  -webkit-text-stroke: 1.5px rgba(18, 9, 14, 0.92);
+  transform: translateY(0.1em);
+}
+
+.steam-deck-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(16, 8, 17, 0.68);
+  border: 1px solid rgba(244, 214, 146, 0.45);
+}
+
+.steam-deck-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #fff7d6 0%, #e0b453 60%, #8f6215 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.78);
+}
+
+/* Steam Face-Up Development Card (True 3D two-sided container active during deck flips) */
+.steam-dev-card {
+  width: var(--card-w);
+  height: var(--card-h);
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  position: relative;
+  display: block;
+  padding: 0;
+  text-align: left;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.steam-card-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.steam-dev-card.is-newly-dealt {
+  z-index: 12;
+}
+
+.steam-card-front-face {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  border: 1.5px solid rgba(248, 240, 224, 0.58);
+  background-color: #201420;
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: box-shadow 0.24s ease, border-color 0.24s ease;
+}
+
+.steam-card-back-face {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid rgba(244, 214, 146, 0.92);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 10px;
+  pointer-events: none;
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.68),
+    0 0 22px rgba(242, 207, 122, 0.45),
+    inset 0 0 0 1px rgba(255, 245, 210, 0.35);
+}
+
+.steam-card-back-face.tier-3 {
+  background-color: #0d1d38;
+}
+.steam-card-back-face.tier-2 {
+  background-color: #6b3f0c;
+}
+.steam-card-back-face.tier-1 {
+  background-color: #17331b;
+}
+
+.steam-card-back-dots-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(16, 8, 17, 0.72);
+  border: 1px solid rgba(244, 214, 146, 0.52);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.6);
+}
+
+.steam-dev-card.is-interactive:hover {
+  transform: translateY(-6px) scale(1.03);
+  z-index: 6;
+}
+
+.steam-dev-card.is-interactive:hover .steam-card-front-face {
+  border-color: var(--gold-bright);
+  box-shadow:
+    0 18px 30px rgba(0, 0, 0, 0.72),
+    0 0 22px rgba(240, 207, 130, 0.45);
+}
+
+.steam-dev-card.is-affordable .steam-card-front-face {
+  border-color: #ffeaa8;
+  box-shadow:
+    0 0 0 2px rgba(255, 232, 158, 0.65),
+    0 0 24px rgba(236, 189, 77, 0.56),
+    0 10px 20px rgba(0, 0, 0, 0.62);
+}
+
+.steam-dev-card.is-focused .steam-card-front-face {
+  border-color: #93c5fd;
+  box-shadow:
+    0 0 0 2px rgba(147, 197, 253, 0.75),
+    0 0 22px rgba(59, 130, 246, 0.55);
+}
+
+.steam-dev-card.is-secret {
+  background-color: #1d101f;
+  border: 2px solid rgba(244, 214, 146, 0.78);
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.62);
+}
+
+/* Frosted white-ivory top bar (signature Steam Splendor look, sized proportionally to card height) */
+.steam-card-header {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  width: 100%;
+  height: 26%;
+  min-height: clamp(24px, calc(var(--card-h) * 0.26), 44px);
+  padding: 2px clamp(5px, calc(var(--card-h) * 0.045), 8px) 2px clamp(6px, calc(var(--card-h) * 0.05), 9px);
+  background: linear-gradient(180deg, rgba(255, 253, 248, 0.94) 0%, rgba(244, 238, 230, 0.84) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.steam-card-pv {
+  font-family: var(--font-num);
+  font-style: normal;
+  font-weight: 700;
+  font-size: clamp(1rem, calc(var(--card-h) * 0.165), 2.15rem);
+  line-height: 1;
+  color: #ffffff;
+  -webkit-text-stroke: clamp(2px, calc(var(--card-h) * 0.02), 3.6px) #1c101b;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 6px rgba(0, 0, 0, 0.75);
+}
+
+.steam-card-gem-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.steam-card-gem-svg {
+  width: clamp(18px, calc(var(--card-h) * 0.21), 44px);
+  height: clamp(18px, calc(var(--card-h) * 0.21), 44px);
+  filter: drop-shadow(0 3px 4px rgba(18, 10, 18, 0.58));
+}
+
+/* Bottom-left vertical circular white-rimmed cost medallions (sized proportionally so all 4 pips fit cleanly) */
+.steam-card-costs {
+  position: relative;
+  z-index: 2;
+  padding: clamp(2px, calc(var(--card-h) * 0.022), 5px) clamp(4px, calc(var(--card-h) * 0.036), 7px) clamp(3px, calc(var(--card-h) * 0.032), 6px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(1.5px, calc(var(--card-h) * 0.015), 3px);
+  align-items: flex-start;
+}
+
+.steam-cost-pip {
+  width: clamp(14px, calc(var(--card-h) * 0.148), 29px);
+  height: clamp(14px, calc(var(--card-h) * 0.148), 29px);
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: clamp(1.2px, calc(var(--card-h) * 0.012), 2px) solid rgba(255, 255, 255, 0.96);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-num);
+  font-size: clamp(0.64rem, calc(var(--card-h) * 0.092), 1.12rem);
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.78);
+}
+
+/* Compact card variant for Reserved Tray & Modals */
+.steam-dev-card.is-compact {
+  width: 68px;
+  height: 94px;
+  border-radius: 7px;
+}
+
+.steam-dev-card.is-compact .steam-card-header {
+  height: 29%;
+  min-height: 26px;
+  padding: 2px 4px;
+}
+
+.steam-dev-card.is-compact .steam-card-gem-svg {
+  width: 22px;
+  height: 22px;
+}
+
+.steam-dev-card.is-compact .steam-card-pv {
+  font-size: 1rem;
+  -webkit-text-stroke: 2.2px #1c101b;
+}
+
+.steam-dev-card.is-compact .steam-card-costs {
+  padding: 3px 4px 4px;
+  gap: 2px;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.steam-dev-card.is-compact .steam-cost-pip {
+  width: 17px;
+  height: 17px;
+  font-size: 0.68rem;
+  border-width: 1.3px;
+}
+
+/* Solid Gem Cost / Mini-Card Colors */
+.cost-white {
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #dce4ee 75%, #b9c5d4 100%);
+  color: var(--gem-white-ink);
+}
+.cost-blue {
+  background: radial-gradient(circle at 35% 30%, #5ea2ff 0%, #1d5ec4 70%, #10326e 100%);
+  color: #ffffff;
+}
+.cost-green {
+  background: radial-gradient(circle at 35% 30%, #48d68b 0%, #14824d 70%, #094527 100%);
+  color: #ffffff;
+}
+.cost-red {
+  background: radial-gradient(circle at 35% 30%, #f76d6d 0%, #c62424 70%, #6d1010 100%);
+  color: #ffffff;
+}
+.cost-black {
+  background: radial-gradient(circle at 35% 30%, #86604e 0%, #4a2d21 70%, #24130c 100%);
+  color: #ffffff;
+}
+.cost-gold {
+  background: radial-gradient(circle at 35% 30%, #fef08a 0%, #d89614 70%, #7d4e07 100%);
+  color: #211205;
+}
+
+/* 3. Right-Center Vertical Column: Tightly Clustered 3D Cylindrical Clay Poker Chips */
+.steam-chip-bank-col {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(2px, 0.8vh, 10px);
+  padding: 4px 0;
+  min-height: 0;
+}
+
+.steam-tabletop.has-gem-pick .steam-chip-bank-col {
+  gap: 2px;
+  padding: 2px 0;
+}
+
+.steam-chip-slot {
+  width: 100%;
+  height: clamp(50px, calc((100vh - var(--dock-h) - var(--top-bar-h) - var(--notice-lane-h) - var(--gem-bar-h) - 34px) / 6), 94px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 7px;
+  padding: 0 4px 4px 0;
+  border: none;
+  background: transparent;
+  position: relative;
+}
+
+.steam-chip-slot.is-interactive {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+.steam-chip-count {
+  font-family: var(--font-num);
+  font-style: normal;
+  font-weight: 700;
+  font-size: clamp(1.62rem, 2.95vh, 2.22rem);
+  color: #fffdf8;
+  width: 34px;
+  text-align: right;
+  margin-bottom: 10px;
+  -webkit-text-stroke: 3.4px rgba(22, 10, 22, 0.96);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 6px rgba(0, 0, 0, 0.78);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
+}
+
+.steam-chip-slot.is-interactive:hover .steam-chip-count,
+.steam-chip-slot.is-selected .steam-chip-count {
+  color: #fff4c4;
+  transform: scale(1.1);
+}
+
+.steam-chip-count.is-empty {
+  opacity: 0.35;
+}
+
+.steam-chip-stack-visual {
+  position: relative;
+  width: 80px;
+  height: 76px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.steam-chip-empty-well {
+  width: 72px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(255, 232, 195, 0.26);
+  background: radial-gradient(ellipse at center, rgba(16, 8, 18, 0.45) 0%, rgba(16, 8, 18, 0.16) 100%);
+  box-shadow: inset 0 4px 8px rgba(0, 0, 0, 0.5);
+  margin-bottom: 4px;
+}
+
+.steam-chip-pile {
+  position: relative;
+  width: 76px;
+  height: 52px;
+  margin-bottom: 2px;
+}
+
+/* Soft grounded cast shadow directly on the royal plum velvet */
+.steam-chip-ground-shadow {
+  position: absolute;
+  left: -5px;
+  right: -7px;
+  bottom: -9px;
+  height: 36px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 45% 50%, rgba(8, 2, 12, 0.78) 0%, rgba(12, 4, 16, 0.44) 56%, transparent 78%);
+  filter: blur(3px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Individual 3D Cylindrical Clay Poker Chip */
+.steam-chip-disc {
+  --chip-main: #c92a2a;
+  --chip-light: #f06060;
+  --chip-dark: #751111;
+  --chip-edge-a: #9e1c1c;
+  --chip-edge-b: #f5efe2;
+  --chip-glow: rgba(242, 207, 122, 0.75);
+
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 76px;
+  height: 50px;
+  transform: translate3d(var(--base-x, 0px), var(--base-y, 0px), 0);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
+}
+
+/* Cylindrical 3D Sidewall with Vertical Casino Edge Stripes & Cylindrical Lighting */
+.steam-chip-cylinder {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7px;
+  height: 50px;
+  border-radius: 50%;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.56) 0%,
+      rgba(0, 0, 0, 0.14) 20%,
+      rgba(255, 255, 255, 0.24) 40%,
+      rgba(255, 255, 255, 0.08) 56%,
+      rgba(0, 0, 0, 0.22) 78%,
+      rgba(0, 0, 0, 0.62) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--chip-edge-a) 0px,
+      var(--chip-edge-a) 9px,
+      var(--chip-edge-b) 9px,
+      var(--chip-edge-b) 15px
+    );
+  box-shadow:
+    0 2px 3px rgba(0, 0, 0, 0.68),
+    inset 0 -2px 2px rgba(0, 0, 0, 0.5);
+  z-index: 1;
+}
+
+/* Top Beveled Casino Rim Cap with 8 Symmetrical Edge-Spots */
+.steam-chip-top-cap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  z-index: 2;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 90% 80% at 36% 24%, rgba(255, 255, 255, 0.34) 0%, transparent 56%),
+    conic-gradient(
+      from 0deg,
+      var(--chip-edge-b) 0deg 14deg,
+      var(--chip-main) 14deg 45deg,
+      var(--chip-edge-b) 45deg 59deg,
+      var(--chip-main) 59deg 90deg,
+      var(--chip-edge-b) 90deg 104deg,
+      var(--chip-main) 104deg 135deg,
+      var(--chip-edge-b) 135deg 149deg,
+      var(--chip-main) 149deg 180deg,
+      var(--chip-edge-b) 180deg 194deg,
+      var(--chip-main) 194deg 225deg,
+      var(--chip-edge-b) 225deg 239deg,
+      var(--chip-main) 239deg 270deg,
+      var(--chip-edge-b) 270deg 284deg,
+      var(--chip-main) 284deg 315deg,
+      var(--chip-edge-b) 315deg 329deg,
+      var(--chip-main) 329deg 360deg
+    );
+  border: 1.4px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.55),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.45);
+}
+
+/* Glossy Recessed Ivory Center Inlay Medallion */
+.steam-chip-face {
+  position: absolute;
+  inset: 7px 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 28%, #ffffff 0%, #f5efe4 58%, #d6cab4 100%);
+  border: 1.5px solid rgba(154, 114, 48, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow:
+    inset 0 2px 4px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 4px rgba(68, 46, 20, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* Curved Specular Light Crescent on Top Chip Medallion */
+.steam-chip-gloss {
+  position: absolute;
+  top: -10px;
+  left: 4px;
+  right: 4px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
+}
+
+/* Specular Sweep Shimmer on Hover / Selection */
+.steam-chip-shimmer {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: linear-gradient(
+    115deg,
+    transparent 24%,
+    rgba(255, 250, 224, 0.58) 48%,
+    rgba(255, 255, 255, 0.85) 52%,
+    transparent 74%
+  );
+  transform: translateX(-140%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* Hover 3D Lift & Shimmer */
+.steam-chip-slot.is-interactive:hover .steam-chip-disc.is-top {
+  transform: translate3d(var(--base-x, 0px), calc(var(--base-y, 0px) - 8px), 0) scale(1.05);
+  filter: brightness(1.1) drop-shadow(0 0 12px var(--chip-glow));
+}
+
+.steam-chip-slot.is-interactive:hover .steam-chip-disc.is-second {
+  transform: translate3d(var(--base-x, 0px), calc(var(--base-y, 0px) - 2.5px), 0);
+}
+
+.steam-chip-slot.is-interactive:hover .steam-chip-shimmer {
+  opacity: 1;
+  animation: fx-chip-shimmer-sweep 0.9s ease-out forwards;
+}
+
+@keyframes fx-chip-shimmer-sweep {
+  0% { transform: translateX(-140%); }
+  100% { transform: translateX(140%); }
+}
+
+/* Selected Chip Levitation + Glowing Magic Ring */
+.steam-chip-disc.is-levitating {
+  animation: fx-chip-levitate 1.85s ease-in-out infinite;
+}
+
+.steam-chip-disc.is-levitating .steam-chip-top-cap {
+  border-color: #fff6cf;
+  box-shadow:
+    0 0 0 2px #fff2be,
+    0 0 20px var(--chip-glow),
+    inset 0 2px 4px rgba(255, 255, 255, 0.7);
+}
+
+.steam-chip-disc.is-levitating .steam-chip-shimmer {
+  opacity: 0.9;
+  animation: fx-chip-shimmer-sweep 2.2s ease-in-out infinite;
+}
+
+@keyframes fx-chip-levitate {
+  0%, 100% {
+    transform: translate3d(0px, var(--base-y, 0px), 0) scale(1.04);
+  }
+  50% {
+    transform: translate3d(0px, calc(var(--base-y, 0px) - 6px), 0) scale(1.07);
+  }
+}
+
+.steam-chip-magic-ring {
+  position: absolute;
+  left: -5px;
+  right: -5px;
+  bottom: 2px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2px solid #fff0b8;
+  box-shadow:
+    0 0 18px var(--ring-glow, rgba(242, 207, 122, 0.85)),
+    inset 0 0 12px var(--ring-glow, rgba(242, 207, 122, 0.55));
+  z-index: 15;
+  pointer-events: none;
+  animation: fx-chip-halo-pulse 1.5s ease-in-out infinite;
+}
+
+.steam-chip-magic-ring.tone-white { --ring-glow: rgba(240, 244, 255, 0.9); border-color: #ffffff; }
+.steam-chip-magic-ring.tone-blue { --ring-glow: rgba(96, 165, 250, 0.92); border-color: #bfdbfe; }
+.steam-chip-magic-ring.tone-green { --ring-glow: rgba(52, 211, 153, 0.92); border-color: #a7f3d0; }
+.steam-chip-magic-ring.tone-red { --ring-glow: rgba(248, 113, 113, 0.92); border-color: #fecaca; }
+.steam-chip-magic-ring.tone-black { --ring-glow: rgba(212, 165, 116, 0.9); border-color: #f6dcb8; }
+.steam-chip-magic-ring.tone-gold { --ring-glow: rgba(250, 204, 21, 0.95); border-color: #fef08a; }
+
+@keyframes fx-chip-halo-pulse {
+  0%, 100% { opacity: 0.55; filter: brightness(1); }
+  50% { opacity: 1; filter: brightness(1.3); }
+}
+
+.steam-chip-pick-badge {
+  position: absolute;
+  top: -10px;
+  right: -6px;
+  z-index: 25;
+  min-width: 28px;
+  height: 25px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #fff3c2 0%, #d99d2a 100%);
+  border: 2px solid #2b1807;
+  color: #211004;
+  font-size: 0.88rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.65), 0 0 12px rgba(242, 207, 122, 0.6);
+}
+
+/* 3D Clay Poker Chip Color Palettes */
+.chip-white {
+  --chip-main: #d8e1ec;
+  --chip-light: #ffffff;
+  --chip-dark: #8c9bae;
+  --chip-edge-a: #adb9c8;
+  --chip-edge-b: #ffffff;
+  --chip-glow: rgba(236, 242, 255, 0.85);
+}
+.chip-blue {
+  --chip-main: #1f5fc4;
+  --chip-light: #60a5fa;
+  --chip-dark: #0f3275;
+  --chip-edge-a: #154396;
+  --chip-edge-b: #edf4ff;
+  --chip-glow: rgba(96, 165, 250, 0.9);
+}
+.chip-green {
+  --chip-main: #158750;
+  --chip-light: #4ade80;
+  --chip-dark: #084728;
+  --chip-edge-a: #0f6239;
+  --chip-edge-b: #ecfdf5;
+  --chip-glow: rgba(52, 211, 153, 0.9);
+}
+.chip-red {
+  --chip-main: #c92626;
+  --chip-light: #f87171;
+  --chip-dark: #6b0f0f;
+  --chip-edge-a: #981818;
+  --chip-edge-b: #fff1f1;
+  --chip-glow: rgba(248, 113, 113, 0.9);
+}
+.chip-black {
+  --chip-main: #533224;
+  --chip-light: #8f634f;
+  --chip-dark: #25130b;
+  --chip-edge-a: #3b2015;
+  --chip-edge-b: #e6d6c3;
+  --chip-glow: rgba(226, 189, 109, 0.85);
+}
+.chip-gold {
+  --chip-main: #d99716;
+  --chip-light: #fde047;
+  --chip-dark: #7d4e07;
+  --chip-edge-a: #a86c0a;
+  --chip-edge-b: #fff7cf;
+  --chip-glow: rgba(250, 204, 21, 0.95);
+}
+
+/* 4. Far-Right Vertical Column: Square Noble Tiles */
+.steam-nobles-col {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  min-height: 0;
+}
+
+.steam-noble-tile {
+  --noble-size: clamp(86px, calc((100vh - var(--dock-h) - 86px) / 5), 112px);
+  width: var(--noble-size);
+  height: var(--noble-size);
+  border-radius: 9px;
+  border: 2px solid rgba(236, 202, 128, 0.85);
+  background-color: #211322;
+  background-size: cover;
+  background-position: center 18%;
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(255, 245, 215, 0.35);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.steam-noble-tile:hover {
+  transform: scale(1.04);
+  box-shadow:
+    0 12px 24px rgba(0, 0, 0, 0.72),
+    0 0 16px rgba(236, 202, 128, 0.4);
+}
+
+.steam-noble-tile.is-compact {
+  --noble-size: 76px;
+}
+
+.steam-noble-portrait-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.steam-noble-fallback-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.steam-noble-portrait-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 18%;
+  display: block;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.steam-noble-portrait-img.is-loaded {
+  opacity: 1;
+}
+
+.steam-noble-strip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  width: 30%;
+  min-width: 26px;
+  background: linear-gradient(180deg, rgba(255, 252, 246, 0.84) 0%, rgba(235, 226, 215, 0.76) 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.6);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 5px 3px;
+}
+
+.steam-noble-req {
+  width: 24px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1.6px solid #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-num);
+  font-size: 0.96rem;
+  font-weight: 700;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+
+.req-white { background: #eef2f6; color: #1e2430; border-color: #94a3b8; }
+.req-blue { background: #1d5ec4; color: #ffffff; }
+.req-green { background: #15804b; color: #ffffff; }
+.req-red { background: #c92a2a; color: #ffffff; }
+.req-black { background: #4a2d21; color: #ffffff; }
+
+.steam-noble-pv {
+  position: absolute;
+  right: 7px;
+  bottom: 4px;
+  z-index: 4;
+  font-family: var(--font-num);
+  font-style: normal;
+  font-weight: 700;
+  font-size: clamp(1.65rem, 3vh, 2.2rem);
+  line-height: 1;
+  color: #ffffff;
+  -webkit-text-stroke: 3.6px #1c0f1b;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 6px rgba(0, 0, 0, 0.85);
+}
+
+/* Subtle narrow royal specular highlight on Noble Tiles (always behind requirement strip & score) */
+.steam-noble-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    116deg,
+    transparent 44%,
+    rgba(255, 244, 200, 0.06) 47.5%,
+    rgba(255, 253, 242, 0.14) 50%,
+    rgba(245, 212, 128, 0.06) 52.5%,
+    transparent 56%
+  );
+  transform: translate3d(-155%, 0, 0);
+  backface-visibility: hidden;
+  will-change: transform;
+  animation: fx-noble-sheen 5.6s cubic-bezier(0.32, 0.04, 0.24, 1) infinite;
+  animation-delay: var(--noble-shimmer-delay, 0s);
+}
+
+@keyframes fx-noble-sheen {
+  0%, 68% {
+    transform: translate3d(-155%, 0, 0);
+  }
+  100% {
+    transform: translate3d(155%, 0, 0);
+  }
+}
+
+.steam-noble-glint {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.88) 0%, rgba(255, 244, 196, 0.65) 52%, rgba(235, 185, 79, 0.4) 100%);
+  clip-path: polygon(50% 0%, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0% 50%, 40% 40%);
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.01) rotate(0deg);
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: fx-noble-glint 5.6s cubic-bezier(0.36, 0.08, 0.24, 1) infinite both;
+}
+
+.steam-noble-glint.glint-a {
+  width: 10px;
+  height: 10px;
+  top: 6px;
+  right: 7px;
+  animation-delay: calc(var(--noble-shimmer-delay, 0s) + 0.15s);
+}
+
+.steam-noble-glint.glint-b {
+  width: 8px;
+  height: 8px;
+  top: 18px;
+  left: calc(30% + 5px);
+  animation-delay: calc(var(--noble-shimmer-delay, 0s) + 0.65s);
+}
+
+@keyframes fx-noble-glint {
+  0%, 64% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.01) rotate(0deg);
+  }
+  78% {
+    opacity: 0.62;
+    transform: translate3d(0, 0, 0) scale(1.08) rotate(45deg);
+  }
+  88% {
+    opacity: 0.44;
+    transform: translate3d(0, 0, 0) scale(0.92) rotate(64deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.01) rotate(96deg);
+  }
+}
+
+/* =========================================================
+   BOTTOM HORIZONTAL MERCHANT DOCK
+========================================================= */
+.steam-bottom-dock {
+  height: var(--dock-h);
+  width: 100%;
+  background: linear-gradient(180deg, var(--dock-wood-top) 0%, var(--dock-wood-bot) 100%);
+  border-top: 2px solid rgba(226, 189, 109, 0.62);
+  box-shadow:
+    0 -12px 30px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 242, 206, 0.3);
+  padding: 10px 18px;
+  display: grid;
+  grid-template-columns: 344px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  position: relative;
+  z-index: 30;
+}
+
+.steam-bottom-dock.is-my-turn {
+  border-top-color: var(--gold-bright);
+  box-shadow:
+    0 -4px 28px rgba(242, 207, 122, 0.34),
+    0 -12px 30px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 245, 215, 0.62);
+}
+
+.steam-bottom-dock.is-my-turn.is-urgent {
+  border-top-color: #fca5a5;
+  box-shadow:
+    0 -6px 34px rgba(239, 68, 68, 0.44),
+    0 -12px 30px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(254, 202, 202, 0.7);
+}
+
+/* Dock Left: Player Portrait & Prestige Medal */
+.dock-merchant-identity {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dock-avatar-frame {
+  width: 72px;
+  height: 86px;
+  border-radius: 36px 36px 10px 10px;
+  overflow: hidden;
+  border: 2px solid var(--gold-primary);
+  background: #1a0f1b;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+}
+
+.steam-bottom-dock.is-my-turn .dock-avatar-frame {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 18px rgba(242, 207, 122, 0.55);
+}
+
+.dock-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
+.dock-merchant-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dock-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dock-merchant-name {
+  font-family: var(--font-serif-kr);
+  font-size: 1.24rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.dock-turn-status {
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.26;
+  color: var(--ink-muted);
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  max-width: 100%;
+}
+
+.dock-turn-status.is-turn {
+  color: var(--gold-bright);
+}
+
+/* Dock Center: 5 Bonus Card Stacks + Held Chips + Gold Joker */
+.dock-economy-board {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+}
+
+.dock-color-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 11px;
+  background: rgba(16, 8, 17, 0.46);
+  border: 1px solid rgba(226, 189, 109, 0.22);
+  min-width: 64px;
+}
+
+.dock-bonus-card {
+  width: 38px;
+  height: 44px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 255, 255, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.22rem;
+  font-weight: 700;
+  box-shadow:
+    0 3px 6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.dock-bonus-card.is-zero {
+  opacity: 0.46;
+}
+
+.dock-chip-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dock-chip-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.98rem;
+  font-weight: 700;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+.dock-chip-circle.is-zero {
+  opacity: 0.44;
+}
+
+.dock-gold-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 11px;
+  border-radius: 11px;
+  background: rgba(58, 38, 14, 0.4);
+  border: 1px solid rgba(226, 189, 109, 0.36);
+  min-width: 78px;
+}
+
+.dock-gold-label {
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--gold-bright);
+}
+
+.dock-cap-readout {
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.dock-cap-readout.is-over {
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+/* Dock Reserved Card Mini-Slots */
+.dock-reserved-tray {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 1px solid rgba(226, 189, 109, 0.24);
+}
+
+.dock-reserved-empty {
+  width: 68px;
+  height: 94px;
+  border-radius: 8px;
+  border: 1.5px dashed rgba(226, 189, 109, 0.32);
+  background: rgba(16, 8, 17, 0.36);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: rgba(226, 189, 109, 0.56);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+/* Dock Right Utility Buttons */
+.dock-utils {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(226, 189, 109, 0.24);
+}
+
+.dock-icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid rgba(226, 189, 109, 0.34);
+  background: rgba(24, 13, 25, 0.78);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.16s ease;
+}
+
+.dock-icon-btn:hover,
+.dock-icon-btn.is-active {
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
+  background: rgba(58, 36, 56, 0.92);
+}
+
+.dock-confirm-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  background: rgba(34, 16, 26, 0.96);
+  border: 1px solid var(--gold-bright);
+  font-size: 0.76rem;
+}
+
+.dock-confirm-yes {
+  border: none;
+  border-radius: 6px;
+  background: #c92a2a;
+  color: #ffffff;
+  padding: 4px 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.dock-confirm-no {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 4px 7px;
+  font-size: 0.74rem;
+}
+
+.dock-confirm-inline.is-exit-confirm {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(336px, calc(100vw - 32px));
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(44, 22, 36, 0.98) 0%, rgba(26, 12, 22, 0.98) 100%);
+  border: 1.5px solid var(--gold-bright);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.72),
+    0 0 14px rgba(226, 189, 109, 0.25);
+  pointer-events: auto;
+}
+
+.dock-confirm-message {
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  font-weight: 500;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.dock-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dock-confirm-inline.is-exit-confirm .dock-confirm-yes,
+.dock-confirm-inline.is-exit-confirm .dock-confirm-no {
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.steam-modal-card.dock-confirm-modal {
+  max-width: min(360px, calc(100vw - 28px));
+  padding: 18px 18px 16px;
+  gap: 12px;
+}
+
+.dock-confirm-modal .modal-title {
+  font-size: 1.06rem;
+}
+
+.dock-confirm-modal-message {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.dock-confirm-modal-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.dock-confirm-modal-yes {
+  border: 1px solid rgba(255, 180, 180, 0.45);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #d93838 0%, #a61e1e 100%);
+  color: #ffffff;
+  padding: 10px 14px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dock-confirm-modal-no {
+  border: 1px solid rgba(226, 189, 109, 0.35);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-primary);
+  padding: 10px 14px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}

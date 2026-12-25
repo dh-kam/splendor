@@ -24,6 +24,14 @@ import {
   isValidMatchId,
 } from './replayStore.js';
 import { createMcpExpressRouter } from './mcpServer.js';
+import {
+  AgentRegistry,
+  ALLOWED_GEMINI_MODELS,
+  PERSONA_PRESETS,
+  verifyGeminiConnection,
+  decideGeminiMove,
+  executeAgentActionItem,
+} from './geminiAgent.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +82,10 @@ export function createSplendorServer({
   replayDir = process.env.REPLAY_DIR || path.resolve(process.cwd(), 'data/replays'),
   maxRooms = undefined,
   trustProxy = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true',
+  agentRegistry: customAgentRegistry = null,
+  geminiClient = null,
+  geminiApiKey = undefined,
+  geminiTurnDelayMs = 350,
 } = {}) {
   const isProd = nodeEnv === 'production';
   const app = express();
@@ -103,7 +115,16 @@ export function createSplendorServer({
 
   const roomManager = new RoomManager(maxRooms ? { maxRooms } : {});
   const replayStore = new ReplayStore(replayDir);
+  const agentRegistry = customAgentRegistry || new AgentRegistry();
   let serverClosing = false;
+
+  const resolveEffectiveGeminiKey = () =>
+    geminiApiKey !== undefined ? geminiApiKey : process.env.GEMINI_API_KEY;
+  const isGeminiKeyConfigured = () => {
+    if (geminiClient) return true;
+    const key = resolveEffectiveGeminiKey();
+    return typeof key === 'string' && key.trim().length > 0;
+  };
 
   // Kubernetes liveness & readiness probes
   app.get('/healthz', (_req, res) => {
@@ -185,6 +206,98 @@ export function createSplendorServer({
       return;
     }
     res.status(200).json({ ok: true, analysis: analyzeMatchReplay(replay) });
+  });
+
+  // Server-side AI Agent Registry & Live Gemini Connectivity Verification API
+  app.get('/api/agents/registry', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      geminiKeyConfigured: isGeminiKeyConfigured(),
+      models: ALLOWED_GEMINI_MODELS,
+      personas: Object.values(PERSONA_PRESETS),
+      profiles: agentRegistry.listProfiles(),
+    });
+  });
+
+  app.post('/api/agents/verify', async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const profileId = typeof body.profileId === 'string' ? body.profileId.trim() : '';
+      const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+      const profile = profileId ? agentRegistry.getProfile(profileId) : null;
+
+      if (profile && profile.provider !== 'gemini') {
+        agentRegistry.markProfileVerification(profile.id, { ok: true, latencyMs: 0 });
+        res.status(200).json({
+          ok: true,
+          result: {
+            ok: true,
+            model: profile.model,
+            latencyMs: 0,
+            message: `${profile.name} 동작 준비 완료`,
+          },
+          profiles: agentRegistry.listProfiles(),
+        });
+        return;
+      }
+
+      const targetModel = profile?.model || requestedModel || 'gemini-4-hydrogen';
+      const result = await verifyGeminiConnection({
+        model: targetModel,
+        apiKey: resolveEffectiveGeminiKey(),
+        client: geminiClient,
+      });
+
+      agentRegistry.markModelVerification(result.model || targetModel, {
+        ok: result.ok,
+        latencyMs: result.latencyMs ?? null,
+        error: result.ok ? null : result.message,
+      });
+
+      res.status(result.ok ? 200 : result.httpStatus || 400).json({
+        ok: result.ok,
+        result,
+        geminiKeyConfigured: isGeminiKeyConfigured(),
+        profiles: agentRegistry.listProfiles(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        result: { ok: false, message: err?.message || '연결 검증 중 오류가 발생했습니다.' },
+        profiles: agentRegistry.listProfiles(),
+      });
+    }
+  });
+
+  app.post('/api/agents/profiles', (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const created = agentRegistry.createCustomGeminiProfile({
+      name: body.name,
+      model: body.model,
+      persona: body.persona,
+      customDirective: body.customDirective,
+    });
+    if (!created.ok) {
+      res.status(400).json({ ok: false, error: created.error });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      profile: created.profile,
+      profiles: agentRegistry.listProfiles(),
+    });
+  });
+
+  app.delete('/api/agents/profiles/:profileId', (req, res) => {
+    const deleted = agentRegistry.deleteProfile(String(req.params.profileId || ''));
+    if (!deleted.ok) {
+      res.status(400).json({ ok: false, error: deleted.error });
+      return;
+    }
+    res.status(200).json({
+      ok: true,
+      profiles: agentRegistry.listProfiles(),
+    });
   });
 
   // Unknown API paths must return JSON 404 rather than SPA index.html
@@ -383,7 +496,7 @@ export function createSplendorServer({
     if (!boundId) return null;
     const player = room.game.players.find((p) => p.id === boundId);
     if (!player) return null;
-    if (player.isAi || player.seatType === 'mcp-agent') return null;
+    if (player.isAi || player.seatType === 'mcp-agent' || player.seatType === 'gemini-agent') return null;
 
     if (room.kind === 'sandbox') {
       return socket.data.sandboxRoomId === room.id ? boundId : null;
@@ -412,6 +525,21 @@ export function createSplendorServer({
     socket.emit('error-message', reason);
     const maskTarget = room.kind === 'sandbox' ? 'sandbox' : playerId || null;
     socket.emit('state-update', getMaskedState(room, maskTarget));
+  }
+
+  function emitErrorToRoom(room, message) {
+    if (!room || !message) return;
+    if (room.kind === 'sandbox') {
+      io.to(room.id).emit('error-message', message);
+      return;
+    }
+    const tvChannel = room.kind === 'party' ? `party-tv:${room.id}` : 'tv';
+    io.to(tvChannel).emit('error-message', message);
+    for (const [, session] of room.sessions.entries()) {
+      if (session.socketId) {
+        io.to(session.socketId).emit('error-message', message);
+      }
+    }
   }
 
   function emitTimeoutToRoom(room, payload) {
@@ -457,9 +585,96 @@ export function createSplendorServer({
     const expectedPlayerId = currentPlayer.id;
     const turnKey = `${expectedSeq}:${expectedPlayerId}:${currentPlayer.requiresGemReturn ? 'ret' : 'act'}`;
 
-    // 1. Schedule built-in heuristic AI move ONLY for builtin-ai seats (never MCP external agents)
-    const isBuiltinAi = Boolean(currentPlayer.isAi && currentPlayer.seatType !== 'mcp-agent');
-    if (isBuiltinAi) {
+    // 1. Schedule built-in heuristic AI OR server-side Gemini AI move (never MCP external agents)
+    const isGeminiAi = currentPlayer.seatType === 'gemini-agent';
+    const isBuiltinAi = Boolean(
+      currentPlayer.isAi && !isGeminiAi && currentPlayer.seatType !== 'mcp-agent'
+    );
+    if (isGeminiAi) {
+      if (room.scheduledGeminiKey !== turnKey && room.failedGeminiKey !== turnKey) {
+        roomManager.clearAiTimer(room);
+        room.scheduledGeminiKey = turnKey;
+        currentPlayer.aiActive = true;
+        const profileMeta = currentPlayer.agentMeta || {};
+        room.aiTurnTimer = setTimeout(async () => {
+          room.aiTurnTimer = null;
+          if (
+            serverClosing ||
+            room.closed ||
+            room.game !== expectedGame ||
+            room.game.status !== 'playing' ||
+            room.game.turnSequence !== expectedSeq ||
+            room.game.getCurrentPlayer()?.id !== expectedPlayerId
+          ) {
+            if (room.scheduledGeminiKey === turnKey) room.scheduledGeminiKey = null;
+            return;
+          }
+
+          try {
+            const decision = await decideGeminiMove({
+              game: expectedGame,
+              playerId: expectedPlayerId,
+              profile: profileMeta,
+              apiKey: resolveEffectiveGeminiKey(),
+              client: geminiClient,
+            });
+
+            if (
+              serverClosing ||
+              room.closed ||
+              room.game !== expectedGame ||
+              room.game.status !== 'playing' ||
+              room.game.turnSequence !== expectedSeq ||
+              room.game.getCurrentPlayer()?.id !== expectedPlayerId
+            ) {
+              if (room.scheduledGeminiKey === turnKey) room.scheduledGeminiKey = null;
+              return;
+            }
+
+            if (room.scheduledGeminiKey === turnKey) room.scheduledGeminiKey = null;
+
+            if (!decision.ok) {
+              room.failedGeminiKey = turnKey;
+              const actor = room.game.getCurrentPlayer();
+              const errMsg = `${actor?.name || 'Gemini AI'}: ${decision.message}`;
+              room.game.log(errMsg);
+              emitErrorToRoom(room, errMsg);
+              broadcastRoomState(room);
+              return;
+            }
+
+            const execRes = executeRecordedAction(
+              room,
+              expectedPlayerId,
+              () => executeAgentActionItem(room.game, expectedPlayerId, decision.actionItem),
+              { rationale: decision.rationale, wasTimeoutAuto: false }
+            );
+            if (!execRes?.success) {
+              room.failedGeminiKey = turnKey;
+              const errMsg = `Gemini AI 행동 실행 실패: ${execRes?.reason || 'unknown'}`;
+              room.game.log(errMsg);
+              emitErrorToRoom(room, errMsg);
+              broadcastRoomState(room);
+            }
+          } catch (err) {
+            if (room.scheduledGeminiKey === turnKey) room.scheduledGeminiKey = null;
+            if (
+              !serverClosing &&
+              !room.closed &&
+              room.game === expectedGame &&
+              room.game.status === 'playing' &&
+              room.game.turnSequence === expectedSeq
+            ) {
+              room.failedGeminiKey = turnKey;
+              const errMsg = `Gemini AI 호출 오류: ${err?.message || 'unknown'}`;
+              room.game.log(errMsg);
+              emitErrorToRoom(room, errMsg);
+              broadcastRoomState(room);
+            }
+          }
+        }, Math.max(10, Number(geminiTurnDelayMs) || 350));
+      }
+    } else if (isBuiltinAi) {
       if (room.scheduledAiKey !== turnKey) {
         roomManager.clearAiTimer(room);
         room.scheduledAiKey = turnKey;
@@ -771,6 +986,7 @@ export function createSplendorServer({
           agentTurnDurationMs,
           socketId: socket.id,
           roomCode,
+          agentRegistry,
         });
         if (!created.ok) {
           socket.emit('error-message', created.message || 'MCP 에이전트 방 생성에 실패했습니다.');
@@ -1383,6 +1599,7 @@ export function createSplendorServer({
         count = 3,
         playerId: humanId,
         playerName: humanName,
+        seatAssignments = null,
         trigger = 'new-match-from-lobby',
         explicitConfirm = false,
       }) => {
@@ -1402,6 +1619,8 @@ export function createSplendorServer({
           playerId: cleanHumanId,
           playerName: humanName,
           socketId: socket.id,
+          seatAssignments,
+          agentRegistry,
           trigger,
           explicitConfirm: Boolean(explicitConfirm),
         });
@@ -1615,6 +1834,7 @@ export function createSplendorServer({
     io,
     roomManager,
     replayStore,
+    agentRegistry,
     mountStaticFrontend,
     close,
   };

@@ -25,7 +25,7 @@ export function CardActionModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="steam-modal-card">
+      <div className="steam-modal-card card-action-modal">
         <div className="modal-header-row">
           <h2 className="modal-title">
             {fromReserved ? '킵한 개발 카드' : `${card.level}단계 개발 카드`} · {GEM_META[card.color]?.label}
@@ -44,16 +44,14 @@ export function CardActionModal({
         <div className="modal-card-preview-row">
           <DevelopmentCard card={card} affordable={affordable} />
           <div className="modal-cost-breakdown">
-            <div style={{ fontSize: '0.82rem', color: 'var(--gold-primary)', fontWeight: 700 }}>
-              필요 보석 (할인 적용)
-            </div>
+            <div className="modal-cost-heading">필요 보석 (할인 적용)</div>
             {items.map((item) => (
               <div key={item.color} className="modal-cost-line">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <span className="modal-cost-label">
                   <FacetedGemSvg color={item.color} size={16} />
                   <span>{GEM_META[item.color]?.short}</span>
                 </span>
-                <span className={`numeric ${item.shortfall === 0 ? 'modal-cost-ok' : 'modal-cost-short'}`}>
+                <span className={`modal-cost-val numeric ${item.shortfall === 0 ? 'modal-cost-ok' : 'modal-cost-short'}`}>
                   보유 {item.held} / 필요 {item.net}
                   {item.discount > 0 ? ` (-${item.discount})` : ''}
                 </span>
@@ -61,8 +59,8 @@ export function CardActionModal({
             ))}
             {goldNeeded > 0 && (
               <div className="modal-cost-line">
-                <span style={{ color: 'var(--gold-bright)' }}>필요 황금 조커</span>
-                <span className={`numeric ${affordable ? 'modal-cost-ok' : 'modal-cost-short'}`}>
+                <span className="modal-cost-label is-gold">필요 황금 조커</span>
+                <span className={`modal-cost-val numeric ${affordable ? 'modal-cost-ok' : 'modal-cost-short'}`}>
                   {goldNeeded}개 (보유 {player?.gems?.gold || 0})
                 </span>
               </div>
@@ -79,7 +77,7 @@ export function CardActionModal({
             data-action-buy="true"
           >
             <ShoppingBag size={16} />
-            {affordable ? '구매하기' : '보석 부족'}
+            <span className="modal-btn-label">{affordable ? '구매하기' : '보석 부족'}</span>
           </button>
 
           {!fromReserved && (
@@ -91,7 +89,7 @@ export function CardActionModal({
               data-action-reserve="true"
             >
               <Bookmark size={16} />
-              {canReserveMore ? '킵하기 (+황금 1)' : '킵 슬롯 가득 참'}
+              <span className="modal-btn-label">{canReserveMore ? '킵하기 (+황금 1)' : '킵 슬롯 가득 참'}</span>
             </button>
           )}
         </div>

@@ -149,6 +149,8 @@ export class RoomManager {
         turnWaiters: new Set(),
         aiTurnTimer: null,
         scheduledAiKey: null,
+        scheduledGeminiKey: null,
+        failedGeminiKey: null,
         turnTimeoutTimer: null,
         scheduledTimeoutKey: null,
         idlePauseTimer: null,
@@ -402,6 +404,7 @@ export class RoomManager {
     agentTurnDurationMs = DEFAULT_AGENT_TURN_DURATION_MS,
     socketId = null,
     roomCode = null,
+    agentRegistry = null,
   } = {}) {
     if (hostPlayerId && !isValidPlayerId(hostPlayerId)) {
       return { ok: false, reason: 'invalid-host', message: '유효하지 않은 호스트 ID입니다.' };
@@ -440,6 +443,35 @@ export class RoomManager {
     ];
     const requestedSeats = Array.isArray(seats) && seats.length >= 2 && seats.length <= 4 ? seats : defaultSeats;
 
+    // Validate requested gemini-agent seats against the server AgentRegistry before creating the room
+    const resolvedGeminiProfiles = new Map();
+    for (let idx = 0; idx < requestedSeats.length; idx += 1) {
+      const seat = requestedSeats[idx];
+      if (seat?.seatType !== 'gemini-agent') continue;
+      if (agentRegistry) {
+        const picked =
+          (seat.profileId && agentRegistry.getProfile(seat.profileId)) ||
+          agentRegistry.listProfiles().find((p) => p.provider === 'gemini' && p.verified) ||
+          null;
+        if (!picked || picked.provider !== 'gemini' || !picked.verified) {
+          return {
+            ok: false,
+            reason: 'unverified-gemini-profile',
+            message: '동작 검증이 완료된 Gemini AI 프로필만 좌석에 배치할 수 있습니다.',
+          };
+        }
+        resolvedGeminiProfiles.set(idx, picked);
+      } else {
+        resolvedGeminiProfiles.set(idx, {
+          id: seat.profileId || 'gemini-balanced',
+          name: sanitizeDisplayText(seat.name, 24) || 'Gemini 전략가',
+          model: seat.model || 'gemini-4-hydrogen',
+          persona: seat.persona || 'balanced',
+          customDirective: sanitizeDisplayText(seat.customDirective, 180) || '',
+        });
+      }
+    }
+
     const room = this.ensureRoom(roomId, 'party', {
       mode: 'agent',
       roomCode: cleanCode,
@@ -457,7 +489,10 @@ export class RoomManager {
     requestedSeats.forEach((seat, idx) => {
       const rawType = seat?.seatType;
       const seatType =
-        rawType === 'mcp-agent' || rawType === 'builtin-ai' || rawType === 'human'
+        rawType === 'mcp-agent' ||
+        rawType === 'builtin-ai' ||
+        rawType === 'human' ||
+        rawType === 'gemini-agent'
           ? rawType
           : 'mcp-agent';
 
@@ -485,6 +520,8 @@ export class RoomManager {
       if (!pid || usedPlayerIds.has(pid)) {
         if (seatType === 'mcp-agent') {
           pid = `agent_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`;
+        } else if (seatType === 'gemini-agent') {
+          pid = `gemini_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`;
         } else if (seatType === 'builtin-ai') {
           pid = `ai_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`;
         } else {
@@ -493,10 +530,13 @@ export class RoomManager {
       }
       usedPlayerIds.add(pid);
 
+      const geminiProfile = seatType === 'gemini-agent' ? resolvedGeminiProfiles.get(idx) : null;
       let name = sanitizeDisplayText(seat?.name, 24);
       if (!name) {
         if (seatType === 'human') name = sanitizeDisplayText(hostName, 24) || `상인 ${idx + 1}`;
-        else if (seatType === 'mcp-agent') {
+        else if (seatType === 'gemini-agent') {
+          name = geminiProfile?.name || `Gemini 상인 ${idx + 1}`;
+        } else if (seatType === 'mcp-agent') {
           name = AGENT_DEFAULT_NAMES[agentIdx % AGENT_DEFAULT_NAMES.length];
           agentIdx += 1;
         } else {
@@ -507,11 +547,21 @@ export class RoomManager {
 
       const addedOk = room.game.addPlayer(pid, name, {
         seatType,
-        isAi: seatType === 'builtin-ai',
+        isAi: seatType === 'builtin-ai' || seatType === 'gemini-agent',
         agentMeta:
           seatType === 'mcp-agent'
             ? { model: null, clientName: null, connected: false, connectedAt: null }
-            : null,
+            : seatType === 'gemini-agent'
+              ? {
+                  provider: 'gemini',
+                  profileId: geminiProfile?.id || 'gemini-balanced',
+                  model: geminiProfile?.model || 'gemini-4-hydrogen',
+                  persona: geminiProfile?.persona || 'balanced',
+                  customDirective: geminiProfile?.customDirective || '',
+                  connected: true,
+                  connectedAt: Date.now(),
+                }
+              : null,
       });
       if (!addedOk) {
         return;
@@ -814,6 +864,8 @@ export class RoomManager {
       room.aiTurnTimer = null;
     }
     room.scheduledAiKey = null;
+    room.scheduledGeminiKey = null;
+    room.failedGeminiKey = null;
   }
 
   clearTimeoutTimer(room) {
@@ -867,6 +919,8 @@ export class RoomManager {
       playerId = null,
       playerName = '',
       socketId = null,
+      seatAssignments = null,
+      agentRegistry = null,
       trigger = 'new-match-from-lobby',
       explicitConfirm = false,
     } = {}
@@ -914,6 +968,39 @@ export class RoomManager {
     const validHumanId = playerId && isValidPlayerId(playerId) ? playerId : null;
     room.ownerPlayerId = validHumanId || room.ownerPlayerId || null;
     room.ownerSocketId = socketId || room.ownerSocketId || null;
+    const resolveAiSeatOptions = (seatIndex, fallbackName) => {
+      const assigned = Array.isArray(seatAssignments) ? seatAssignments[seatIndex] : null;
+      if (assigned?.seatType === 'gemini-agent' && agentRegistry) {
+        const profile = assigned.profileId ? agentRegistry.getProfile(assigned.profileId) : null;
+        if (profile && profile.provider === 'gemini' && profile.verified) {
+          return {
+            name: sanitizeDisplayText(assigned.name, 24) || profile.name,
+            options: {
+              seatType: 'gemini-agent',
+              isAi: true,
+              agentMeta: {
+                provider: 'gemini',
+                profileId: profile.id,
+                model: profile.model,
+                persona: profile.persona,
+                customDirective: profile.customDirective || '',
+                connected: true,
+                connectedAt: Date.now(),
+              },
+            },
+          };
+        }
+      }
+      return {
+        name: fallbackName,
+        options: {
+          seatType: 'builtin-ai',
+          isAi: true,
+          agentMeta: null,
+        },
+      };
+    };
+
     if (room.mode === 'pve' && validHumanId) {
       const cleanName = sanitizeDisplayText(playerName, 24) || '나 (상인)';
       game.addPlayer(validHumanId, cleanName);
@@ -921,17 +1008,15 @@ export class RoomManager {
       const aiNames = ['로렌초 (AI)', '베아트리체 (AI)', '코시모 (AI)'];
       for (let i = 0; i < totalPlayers - 1; i++) {
         const aiId = `sandbox_ai${i + 1}`;
-        game.addPlayer(aiId, aiNames[i]);
-        const added = game.players.find((p) => p.id === aiId);
-        if (added) added.isAi = true;
+        const seatSpec = resolveAiSeatOptions(i + 1, aiNames[i]);
+        game.addPlayer(aiId, seatSpec.name, seatSpec.options);
       }
     } else {
       const aiNames = ['로렌초 (AI)', '베아트리체 (AI)', '코시모 (AI)', '이사벨라 (AI)'];
       for (let i = 0; i < totalPlayers; i++) {
         const aiId = `sandbox_ai${i + 1}`;
-        game.addPlayer(aiId, aiNames[i]);
-        const added = game.players.find((p) => p.id === aiId);
-        if (added) added.isAi = true;
+        const seatSpec = resolveAiSeatOptions(i, aiNames[i]);
+        game.addPlayer(aiId, seatSpec.name, seatSpec.options);
       }
     }
 

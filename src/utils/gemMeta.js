@@ -1,12 +1,12 @@
-import portraitMerchantPlayer from '../assets/images/portrait_merchant_player_1795513975972.jpg';
-import portraitAiLorenzo from '../assets/images/portrait_ai_lorenzo_1795513974870.jpg';
-import portraitAiBeatrice from '../assets/images/portrait_ai_beatrice_1795513975429.jpg';
-import portraitAiCosimo from '../assets/images/portrait_ai_cosimo_1795513976101.jpg';
-import portraitNobleEmperor from '../assets/images/portrait_noble_emperor_1795513973761.jpg';
-import portraitNobleDuchess from '../assets/images/portrait_noble_duchess.jpg';
-import cardBackTier1 from '../assets/images/card_back_tier1_1795516577384.jpg';
-import cardBackTier2 from '../assets/images/card_back_tier2_1795516578799.jpg';
-import cardBackTier3 from '../assets/images/card_back_tier3_1795516579159.jpg';
+import portraitMerchantPlayer from '../assets/images/portrait_merchant_player_1795513975972.webp';
+import portraitAiLorenzo from '../assets/images/portrait_ai_lorenzo_1795513974870.webp';
+import portraitAiBeatrice from '../assets/images/portrait_ai_beatrice_1795513975429.webp';
+import portraitAiCosimo from '../assets/images/portrait_ai_cosimo_1795513976101.webp';
+import portraitNobleEmperor from '../assets/images/portrait_noble_emperor_1795513973761.webp';
+import portraitNobleDuchess from '../assets/images/portrait_noble_duchess.webp';
+import cardBackTier1 from '../assets/images/card_back_tier1_1795516577384.webp';
+import cardBackTier2 from '../assets/images/card_back_tier2_1795516578799.webp';
+import cardBackTier3 from '../assets/images/card_back_tier3_1795516579159.webp';
 import {
   resolveNoblePortraitKey,
   resolveNoblePortraitCandidateKeys,
@@ -97,25 +97,25 @@ export function getNoblePortraitCandidates(noble, index = 0) {
 
 const CARD_ART_MAP = {
   1: {
-    white: { img: pub('images/mine.jpg'), pos: 'center 40%' },
-    blue: { img: pub('images/caravan.jpg'), pos: 'center 45%' },
-    green: { img: pub('images/mine.jpg'), pos: '75% 30%' },
-    red: { img: pub('images/caravan.jpg'), pos: '20% 50%' },
-    black: { img: pub('images/gem_cutter.jpg'), pos: 'center 35%' },
+    white: { img: pub('images/mine.webp'), pos: 'center 40%' },
+    blue: { img: pub('images/caravan.webp'), pos: 'center 45%' },
+    green: { img: pub('images/mine.webp'), pos: '75% 30%' },
+    red: { img: pub('images/caravan.webp'), pos: '20% 50%' },
+    black: { img: pub('images/gem_cutter.webp'), pos: 'center 35%' },
   },
   2: {
-    white: { img: pub('images/ship.jpg'), pos: 'center 45%' },
-    blue: { img: pub('images/gem_cutter.jpg'), pos: 'center 35%' },
-    green: { img: pub('images/caravan.jpg'), pos: '65% 40%' },
-    red: { img: pub('images/gem_cutter.jpg'), pos: '25% 40%' },
-    black: { img: pub('images/ship.jpg'), pos: '80% 45%' },
+    white: { img: pub('images/ship.webp'), pos: 'center 45%' },
+    blue: { img: pub('images/gem_cutter.webp'), pos: 'center 35%' },
+    green: { img: pub('images/caravan.webp'), pos: '65% 40%' },
+    red: { img: pub('images/gem_cutter.webp'), pos: '25% 40%' },
+    black: { img: pub('images/ship.webp'), pos: '80% 45%' },
   },
   3: {
-    white: { img: pub('images/jewelry_shop.jpg'), pos: 'center 40%' },
-    blue: { img: pub('images/ship.jpg'), pos: '35% 35%' },
-    green: { img: pub('images/jewelry_shop.jpg'), pos: '75% 40%' },
-    red: { img: pub('images/gem_cutter.jpg'), pos: '60% 35%' },
-    black: { img: pub('images/jewelry_shop.jpg'), pos: '20% 45%' },
+    white: { img: pub('images/jewelry_shop.webp'), pos: 'center 40%' },
+    blue: { img: pub('images/ship.webp'), pos: '35% 35%' },
+    green: { img: pub('images/jewelry_shop.webp'), pos: '75% 40%' },
+    red: { img: pub('images/gem_cutter.webp'), pos: '60% 35%' },
+    black: { img: pub('images/jewelry_shop.webp'), pos: '20% 45%' },
   },
 };
 
@@ -130,7 +130,7 @@ const CARD_TINT_MAP = {
 export function getCardArtStyle(card) {
   if (!card || card.id === 'secret') return undefined;
   const entry = CARD_ART_MAP[card.level]?.[card.color] || {
-    img: pub('images/jewelry_shop.jpg'),
+    img: pub('images/jewelry_shop.webp'),
     pos: 'center',
   };
   const tint = CARD_TINT_MAP[card.color] || 'rgba(16, 10, 14, 0.08)';

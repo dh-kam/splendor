@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import veniceImg from '../assets/images/renaissance_bg_venice_1795573793835.jpg';
-import guildhallImg from '../assets/images/renaissance_bg_guildhall_1795573793539.jpg';
-import florenceImg from '../assets/images/renaissance_bg_florence_1795573793718.jpg';
-import harborImg from '../assets/images/renaissance_bg_harbor_1795573793960.jpg';
+import veniceImg from '../assets/images/renaissance_bg_venice_1795573793835.webp';
+import guildhallImg from '../assets/images/renaissance_bg_guildhall_1795573793539.webp';
+import florenceImg from '../assets/images/renaissance_bg_florence_1795573793718.webp';
+import harborImg from '../assets/images/renaissance_bg_harbor_1795573793960.webp';
 
 const RENAISSANCE_SCENES = [
   { id: 'venice', src: veniceImg, alt: '16세기 베네치아 대운하 황혼 풍경', motion: 'pan-right' },
