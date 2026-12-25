@@ -33,7 +33,7 @@ export const SplendorEmblem = memo(function SplendorEmblem({ compact = false }) 
   );
 });
 
-export function FacetedGemSvg({ color, size = 24, className = '' }) {
+export const FacetedGemSvg = memo(function FacetedGemSvg({ color, size = 24, className = '' }) {
   const palettes = {
     white: {
       top: '#ffffff',
@@ -211,7 +211,7 @@ export function FacetedGemSvg({ color, size = 24, className = '' }) {
       <path d="M12,27 A11,11 0 0,0 30,24 L26,21 A7,7 0 0,1 15,24 Z" fill={p.bottom} opacity="0.78" />
     </svg>
   );
-}
+});
 
 const CHIP_STACK_JITTER = [0, 1.3, -1.1, 0.9, -1.2, 0.8, -0.4];
 
@@ -220,7 +220,7 @@ const CHIP_STACK_JITTER = [0, 1.3, -1.1, 0.9, -1.2, 0.8, -0.4];
  * Renders true cylindrical clay discs with striped 3D sidewalls, cast velvet shadow,
  * specular inlay face, larger faceted gem, and magical hover/selection effects.
  */
-export function PokerChipStack3D({
+export const PokerChipStack3D = memo(function PokerChipStack3D({
   color,
   count,
   selectedCount = 0,
@@ -326,19 +326,20 @@ export function PokerChipStack3D({
       type="button"
       className={`steam-chip-slot is-interactive tone-${color} ${selectedCount > 0 ? 'is-selected' : ''}`}
       onClick={onClick}
-      title={`${meta.label} 선택 (${remainingAfterPick}개 남음)`}
-      aria-label={`${meta.label} 토큰 선택, 남은 수량 ${remainingAfterPick}개`}
+      title={`${meta.label} 선택 (${remainingAfterPick}개 남음${selectedCount > 0 ? `, ${selectedCount}개 선택됨` : ''})`}
+      aria-label={`${meta.label} 토큰 선택, 남은 수량 ${remainingAfterPick}개${selectedCount > 0 ? `, 현재 ${selectedCount}개 선택됨` : ''}`}
+      aria-pressed={selectedCount > 0}
       data-gem-bank={color}
     >
       {innerContent}
     </button>
   );
-}
+});
 
 /**
  * Steam Splendor 3D stacked physical card deck on the left of each tier row.
  */
-export function SteamDeckStack3D({ tier, count, interactive = false, disabled = false, onClick }) {
+export const SteamDeckStack3D = memo(function SteamDeckStack3D({ tier, count, interactive = false, disabled = false, onClick }) {
   const dots = tier === 3 ? 3 : tier === 2 ? 2 : 1;
   const roman = tier === 3 ? 'III' : tier === 2 ? 'II' : 'I';
   const clickable = interactive && !disabled && count > 0;
@@ -383,14 +384,14 @@ export function SteamDeckStack3D({ tier, count, interactive = false, disabled = 
       {content}
     </button>
   );
-}
+});
 
 /**
  * Steam Splendor face-up Development Card.
  * Luminous frosted-white top header, italic white-outlined prestige score top-left,
  * faceted 3D gemstone top-right, full-bleed Renaissance art, circular white-rimmed cost pips bottom-left.
  */
-export function DevelopmentCard({
+export const DevelopmentCard = memo(function DevelopmentCard({
   card,
   affordable = false,
   isFocused = false,
@@ -450,8 +451,16 @@ export function DevelopmentCard({
 
         <div className="steam-card-costs">
           {costEntries.map(([costColor, amount]) => (
-            <div key={costColor} className={`steam-cost-pip cost-${costColor}`}>
-              {amount}
+            <div
+              key={costColor}
+              className={`steam-cost-pip cost-${costColor}`}
+              data-gem-symbol={GEM_META[costColor]?.symbol || ''}
+              title={`${GEM_META[costColor]?.label || costColor} ${amount}개`}
+            >
+              <span className="pip-symbol" aria-hidden="true">
+                {GEM_META[costColor]?.symbol}
+              </span>
+              <span className="pip-num">{amount}</span>
             </div>
           ))}
         </div>
@@ -486,13 +495,18 @@ export function DevelopmentCard({
     .filter(Boolean)
     .join(' ');
 
+  const costSpeech =
+    costEntries.length > 0
+      ? `, 비용 ${costEntries.map(([c, amt]) => `${GEM_META[c]?.short || c} ${amt}`).join(' ')}`
+      : '';
+
   if (onClick) {
     return (
       <button
         type="button"
         className={className}
         onClick={onClick}
-        aria-label={`${card.level}단계 ${GEM_META[card.color]?.label} 카드, 승점 ${card.points}점${affordable ? ', 구매 가능' : ''}`}
+        aria-label={`${card.level}단계 ${GEM_META[card.color]?.label} 카드, 승점 ${card.points}점${costSpeech}${affordable ? ', 구매 가능' : ''}`}
         data-card-id={card.id}
       >
         {inner}
@@ -500,8 +514,15 @@ export function DevelopmentCard({
     );
   }
 
-  return <div className={className}>{inner}</div>;
-}
+  return (
+    <div
+      className={className}
+      aria-label={`${card.level}단계 ${GEM_META[card.color]?.label} 카드, 승점 ${card.points}점${costSpeech}`}
+    >
+      {inner}
+    </div>
+  );
+});
 
 /**
  * Ornate Renaissance noble fallback portrait rendered behind the noble <img>.
@@ -649,11 +670,15 @@ function NoblePortraitLayer({ candidates, noble, index }) {
  * Frosted left strip with square colored card-discount requirements,
  * unique Renaissance portrait with multi-tier fallback, and `3` in the bottom-right corner.
  */
-export function NobleTile({ noble, index = 0, compact = false }) {
+export const NobleTile = memo(function NobleTile({ noble, index = 0, compact = false }) {
   const candidates = getNoblePortraitCandidates(noble, index);
   const reqs = GEM_COLORS
     .map((c) => [c, noble.cost?.[c] || 0])
     .filter(([, amt]) => amt > 0);
+  const reqSpeech =
+    reqs.length > 0
+      ? `, 필요 보너스 ${reqs.map(([c, amt]) => `${GEM_META[c]?.short || c} ${amt}`).join(' ')}`
+      : '';
   // Stagger shimmer wave gracefully down the right-hand noble column across the 3.6s cycle
   const shimmerDelay = `${(-(index * 0.9 + 0.35)).toFixed(2)}s`;
 
@@ -663,8 +688,8 @@ export function NobleTile({ noble, index = 0, compact = false }) {
       style={{
         '--noble-shimmer-delay': shimmerDelay,
       }}
-      title={`귀족 타일 (승점 ${noble.points}점)`}
-      aria-label={`귀족 타일, 승점 ${noble.points}점`}
+      title={`귀족 타일 (승점 ${noble.points}점${reqSpeech})`}
+      aria-label={`귀족 타일, 승점 ${noble.points}점${reqSpeech}`}
       data-noble-tile={noble.id}
     >
       <NoblePortraitLayer
@@ -675,8 +700,16 @@ export function NobleTile({ noble, index = 0, compact = false }) {
       />
       <div className="steam-noble-strip">
         {reqs.map(([color, amt]) => (
-          <div key={color} className={`steam-noble-req req-${color}`}>
-            {amt}
+          <div
+            key={color}
+            className={`steam-noble-req req-${color}`}
+            data-gem-symbol={GEM_META[color]?.symbol || ''}
+            title={`${GEM_META[color]?.label || color} 카드 ${amt}장`}
+          >
+            <span className="req-symbol" aria-hidden="true">
+              {GEM_META[color]?.symbol}
+            </span>
+            <span className="req-num">{amt}</span>
           </div>
         ))}
       </div>
@@ -690,12 +723,12 @@ export function NobleTile({ noble, index = 0, compact = false }) {
       <div className="steam-noble-pv">{noble.points}</div>
     </div>
   );
-}
+});
 
 /**
  * Steam Splendor Left-Edge Opponent Portrait Plaque.
  */
-export function OpponentPortraitPlaque({
+export const OpponentPortraitPlaque = memo(function OpponentPortraitPlaque({
   player,
   index,
   isActive = false,
@@ -782,9 +815,15 @@ export function OpponentPortraitPlaque({
           const disc = player.discounts?.[color] || 0;
           const chip = player.gems?.[color] || 0;
           return (
-            <div key={color} className="opp-econ-col" title={`${GEM_META[color].label}: 카드 ${disc}, 보석 ${chip}`}>
+            <div
+              key={color}
+              className="opp-econ-col"
+              title={`${GEM_META[color].label}: 카드 ${disc}, 보석 ${chip}`}
+              aria-label={`${GEM_META[color].short} 할인 ${disc} 보석 ${chip}`}
+            >
               <span className={`opp-mini-card cost-${color} ${disc === 0 ? 'is-zero' : ''}`}>
-                {disc}
+                <span className="econ-symbol" aria-hidden="true">{GEM_META[color].symbol}</span>
+                <span>{disc}</span>
               </span>
               <span className={`opp-mini-chip cost-${color} ${chip === 0 ? 'is-zero' : ''}`}>
                 {chip}
@@ -792,8 +831,12 @@ export function OpponentPortraitPlaque({
             </div>
           );
         })}
-        <div className="opp-econ-col" title={`황금 조커: ${player.gems?.gold || 0}`}>
-          <span className="opp-mini-card is-spacer">★</span>
+        <div
+          className="opp-econ-col"
+          title={`황금 조커: ${player.gems?.gold || 0}`}
+          aria-label={`황금 조커 ${player.gems?.gold || 0}`}
+        >
+          <span className="opp-mini-card is-spacer" aria-hidden="true">★</span>
           <span className={`opp-mini-chip cost-gold ${(player.gems?.gold || 0) === 0 ? 'is-zero' : ''}`}>
             {player.gems?.gold || 0}
           </span>
@@ -810,6 +853,8 @@ export function OpponentPortraitPlaque({
         type="button"
         className={`${cls} is-clickable`}
         onClick={onClick}
+        aria-pressed={isInspected}
+        aria-label={`${player.name} 상태 보기, 승점 ${player.points}점, 보석 ${totalGems}개`}
         data-player-plaque={player.id}
       >
         {inner}
@@ -822,21 +867,22 @@ export function OpponentPortraitPlaque({
       {inner}
     </div>
   );
-}
+});
 
 /**
  * Clean clay poker chip for mobile controller & excess-gem return modals.
  */
-export function GemChip({
+export const GemChip = memo(function GemChip({
   color,
   count,
   selectedCount = 0,
   size = 'md',
+  showLabel = false,
   onClick,
   disabled = false,
   interactive = false,
 }) {
-  const meta = GEM_META[color] || { label: color };
+  const meta = GEM_META[color] || { label: color, short: color };
   const iconSize = size === 'sm' ? 16 : size === 'lg' ? 28 : 22;
 
   const content = (
@@ -847,7 +893,8 @@ export function GemChip({
         </div>
         {selectedCount > 0 && <span className="clay-chip-pick">+{selectedCount}</span>}
       </div>
-      {count !== undefined && <span className="clay-chip-count">{count}</span>}
+      {count !== undefined && <span className="clay-chip-count numeric">{count}</span>}
+      {showLabel && <span className="clay-chip-label">{meta.short}</span>}
     </>
   );
 
@@ -858,7 +905,8 @@ export function GemChip({
         className={`clay-chip-btn ${disabled ? 'is-disabled' : ''}`}
         onClick={onClick}
         disabled={disabled}
-        aria-label={`${meta.label} 토큰${count !== undefined ? `, ${count}개` : ''}`}
+        aria-pressed={selectedCount > 0}
+        aria-label={`${meta.label} 토큰${count !== undefined ? `, ${count}개 남음` : ''}${selectedCount > 0 ? `, ${selectedCount}개 선택됨` : ''}`}
       >
         {content}
       </button>
@@ -866,4 +914,4 @@ export function GemChip({
   }
 
   return <div className="clay-chip-static">{content}</div>;
-}
+});

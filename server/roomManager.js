@@ -142,6 +142,7 @@ export class RoomManager {
         sessionTokens: new Map(), // playerId -> opaque socket reconnection/auth token
         disconnectTimers: new Map(), // playerId -> timeout handle
         maxPlayers: meta.maxPlayers || MAX_PARTY_PLAYERS,
+        matchEpoch: 1,
         game,
         sessions: new Map(), // playerId -> { name, socketId }
         commentary: [], // live broadcast commentary items (capped at 80)
@@ -340,13 +341,19 @@ export class RoomManager {
       };
     }
 
-    const addedOk = room.game.addPlayer(playerId, cleanName);
+    const addedOk = room.game.addPlayer(playerId, cleanName, {
+      isAi: Boolean(isAi),
+      seatType: isAi ? 'builtin-ai' : 'human',
+    });
     if (!addedOk) {
       return { ok: false, reason: 'join-failed', message: '방 참가에 실패했습니다.' };
     }
 
     const added = room.game.players.find((p) => p.id === playerId);
-    if (added) added.isAi = Boolean(isAi);
+    if (added) {
+      added.isAi = Boolean(isAi);
+      added.seatType = isAi ? 'builtin-ai' : 'human';
+    }
     room.sessions.set(playerId, { name: cleanName, socketId });
     const issuedToken = isAi ? null : this.issueSessionToken(room, playerId);
     room.lastActivityAt = Date.now();
@@ -524,10 +531,10 @@ export class RoomManager {
           ? rawType
           : 'mcp-agent';
 
-      // When a human host creates a room with 2+ human seats, seat the host in the first human slot
-      // and leave additional human seats as open lobby slots so real guests can join via roomCode/QR.
-      if (seatType === 'human' && hostPlayerId) {
-        if (hostHumanAssigned) {
+      // Leave non-host human seats (and all human seats in MCP-created rooms where hostPlayerId is null)
+      // as open lobby slots so real humans can join via roomCode/QR instead of fabricating unjoinable phantom IDs.
+      if (seatType === 'human') {
+        if (!hostPlayerId || hostHumanAssigned) {
           seatSummary.push({
             seatIndex: idx,
             playerId: null,
@@ -799,10 +806,14 @@ export class RoomManager {
    * the match finishes, the room closes, or `timeoutMs` elapses.
    * Allows Commentator Agents to long-poll `get_broadcast_feed` without busy-polling.
    */
-  waitForTurnAdvance(room, sinceTurnSequence, timeoutMs = 20000, { signal = null } = {}) {
+  waitForTurnAdvance(room, sinceTurnSequence, timeoutMs = 20000, { signal = null, sinceMatchEpoch = null } = {}) {
     const cleanTimeout = Math.min(30000, Math.max(0, Number(timeoutMs) || 0));
+    const initialEpoch = sinceMatchEpoch ?? room?.matchEpoch ?? room?.game?.matchEpoch ?? 1;
     const isReady = () => {
       if (!room || room.closed || !room.game) return 'room-closed';
+      if ((room.matchEpoch || room.game.matchEpoch || 1) !== initialEpoch) {
+        return 'match-restarted';
+      }
       if (room.game.status === 'finished') return 'finished';
       if (typeof sinceTurnSequence === 'number' && room.game.turnSequence > sinceTurnSequence) {
         return 'turn-advanced';
@@ -1006,7 +1017,9 @@ export class RoomManager {
     this.clearTurnTimers(room);
     this.clearIdlePauseTimer(room);
 
+    room.matchEpoch = (room.matchEpoch || 1) + (existing ? 1 : 0);
     const game = new SplendorGame();
+    game.matchEpoch = room.matchEpoch;
     room.game = game;
     room.mode = mode === 'spec' ? 'spec' : 'pve';
     room.leftToSetup = false;
@@ -1091,7 +1104,9 @@ export class RoomManager {
 
     this.clearTurnTimers(room);
     const playersBackup = [...room.game.players];
+    room.matchEpoch = (room.matchEpoch || 1) + 1;
     const nextGame = new SplendorGame();
+    nextGame.matchEpoch = room.matchEpoch;
     nextGame.agentTurnDurationMs = room.game.agentTurnDurationMs ?? DEFAULT_AGENT_TURN_DURATION_MS;
 
     for (const p of playersBackup) {
@@ -1118,6 +1133,33 @@ export class RoomManager {
     room.lastActivityAt = Date.now();
     this.notifyTurnWaiters(room);
     return { room, reset: true, reason: guard.reason };
+  }
+
+  /**
+   * Resets the shared local TV+mobile table room back to a clean empty lobby
+   * (allowed when finished, already in lobby, or explicitly confirmed).
+   */
+  resetLocalRoom({ explicitConfirm = false } = {}) {
+    const room = this.getLocalRoom();
+    if (room.game.status === 'playing' && !explicitConfirm) {
+      return { room, reset: false, reason: 'active-game-in-progress' };
+    }
+    this.clearTurnTimers(room);
+    this.clearIdlePauseTimer(room);
+    this.clearAllDisconnectTimers(room);
+    room.matchEpoch = (room.matchEpoch || 1) + 1;
+    const nextGame = new SplendorGame();
+    nextGame.matchEpoch = room.matchEpoch;
+    room.game = nextGame;
+    room.sessions.clear();
+    room.sessionTokens.clear();
+    room.commentary = [];
+    room.lastSavedMatchId = null;
+    room.matchRecorder = null;
+    room.leftToSetup = false;
+    this.touchHumanActivity(room);
+    this.notifyTurnWaiters(room);
+    return { room, reset: true, reason: 'local-lobby-reset' };
   }
 
   /**

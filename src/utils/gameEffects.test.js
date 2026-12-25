@@ -127,3 +127,29 @@ test('diffGameStates reports concluding and next player on turn handoff and stay
     turnSequence: 5,
   });
 });
+
+test('diffGameStates bails out cleanly on matchEpoch change or explicit mid-game restart without spurious FX storm', () => {
+  const prev = makeSnapshot({ matchEpoch: 1, turnSequence: 12 });
+  const restarted = makeSnapshot({
+    matchEpoch: 2,
+    turnSequence: 1,
+    board: {
+      1: [{ id: 'fresh_1', level: 1, color: 'white', points: 0 }],
+      2: [{ id: 'fresh_2', level: 2, color: 'red', points: 2 }],
+      3: [{ id: 'fresh_3', level: 3, color: 'black', points: 4 }],
+    },
+  });
+  const fxEpoch = diffGameStates(prev, restarted);
+  assert.equal(fxEpoch.boardRemovals.length, 0);
+  assert.equal(fxEpoch.dealtCardIds.length, 0);
+  assert.equal(fxEpoch.takenGems.length, 0);
+
+  // Also bail out if turnSequence rolls back even without matchEpoch field
+  const rollback = makeSnapshot({
+    turnSequence: 1,
+    board: restarted.board,
+  });
+  const fxRollback = diffGameStates(makeSnapshot({ turnSequence: 10 }), rollback);
+  assert.equal(fxRollback.boardRemovals.length, 0);
+  assert.equal(fxRollback.dealtCardIds.length, 0);
+});

@@ -100,6 +100,8 @@ export class SplendorGame {
     this.players = []; // Array of { id, name, gems, cards, discounts, reserved, points, nobles, autoMode, seatType, agentMeta }
     this.currentPlayerIndex = 0;
     this.turnSequence = 0;
+    this.matchEpoch = 1;
+    this.consecutivePassCount = 0;
     this.turnDurationMs = TURN_DURATION_MS;
     this.agentTurnDurationMs = DEFAULT_AGENT_TURN_DURATION_MS; // 0 = unlimited for MCP agents
     this.turnStartedAt = null;
@@ -176,29 +178,68 @@ export class SplendorGame {
     return true;
   }
 
+  resetPlayerForLobby(player) {
+    if (!player) return;
+    player.gems = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
+    player.cards = [];
+    player.discounts = { white: 0, blue: 0, green: 0, red: 0, black: 0 };
+    player.reserved = [];
+    player.points = 0;
+    player.nobles = [];
+    player.autoMode = false;
+    delete player.requiresGemReturn;
+  }
+
   removePlayer(id) {
     const idx = this.players.findIndex(p => p.id === id);
     if (idx !== -1) {
-      const name = this.players[idx].name;
+      const removed = this.players[idx];
+      const name = removed.name;
+      const wasPlaying = this.status === 'playing';
+      if (wasPlaying && removed.gems) {
+        for (const color of ALL_GEM_COLOR_SET) {
+          const held = Number(removed.gems[color]) || 0;
+          if (held > 0) {
+            this.gems[color] = (this.gems[color] || 0) + held;
+          }
+        }
+      }
       this.players.splice(idx, 1);
       delete this.focusMap[id];
       this.log(`${name} 상인이 퇴장했습니다.`);
-      if (this.status === 'playing' && this.players.length < 2) {
+      if (wasPlaying && this.players.length < 2) {
         this.status = 'lobby';
         this.currentPlayerIndex = 0;
         this.turnStartedAt = null;
         this.turnDeadlineAt = null;
         this.turnClockPaused = false;
         this.turnPausedRemainingMs = null;
+        this.consecutivePassCount = 0;
+        this.focusMap = {};
+        this.nobles = [];
+        this.board = { 1: [], 2: [], 3: [] };
+        this.decks = { 1: [], 2: [], 3: [] };
+        for (const p of this.players) {
+          this.resetPlayerForLobby(p);
+        }
         this.log(`인원 부족으로 게임이 종료되었습니다.`);
       } else if (this.players.length > 0) {
         const removedActive = idx === this.currentPlayerIndex;
+        let wrappedRound = false;
         if (idx < this.currentPlayerIndex) {
           this.currentPlayerIndex -= 1;
         } else if (this.currentPlayerIndex >= this.players.length) {
           this.currentPlayerIndex = 0;
+          wrappedRound = true;
         }
-        if (this.status === 'playing' && removedActive) {
+        if (wasPlaying && removedActive) {
+          if (wrappedRound) {
+            const qualifiers = this.players.filter((p) => p.points >= 15);
+            if (qualifiers.length > 0) {
+              this.finalizeMatchByStandings(qualifiers, { isStalemate: false });
+              return true;
+            }
+          }
           this.resetTurnClock();
         }
       } else {
@@ -214,6 +255,11 @@ export class SplendorGame {
     if (this.players.length < 2 || this.players.length > 4) return false;
 
     const playerCount = this.players.length;
+    for (const p of this.players) {
+      this.resetPlayerForLobby(p);
+    }
+    this.focusMap = {};
+    this.consecutivePassCount = 0;
 
     // Set up gems
     let gemCount = 7;
@@ -421,11 +467,12 @@ export class SplendorGame {
 
     const korMap = { white: '다이아', blue: '사파이어', green: '에메랄드', red: '루비', black: '오닉스', gold: '황금' };
     this.log(`${player.name}: 보석 획득 (${colors.map(c => korMap[c] || c).join(', ')})`);
-    this.endTurn();
+    this.consecutivePassCount = 0;
+    const visitedNobles = this.endTurn();
     return {
       success: true,
       action: { type: 'take-gems', colors: [...colors] },
-      visitedNobles: [],
+      visitedNobles,
     };
   }
 
@@ -450,11 +497,12 @@ export class SplendorGame {
 
     const korMap = { white: '다이아', blue: '사파이어', green: '에메랄드', red: '루비', black: '오닉스' };
     this.log(`${player.name}: ${korMap[color] || color} 보석 2개 획득`);
-    this.endTurn();
+    this.consecutivePassCount = 0;
+    const visitedNobles = this.endTurn();
     return {
       success: true,
       action: { type: 'take-two-gems', color },
-      visitedNobles: [],
+      visitedNobles,
     };
   }
 
@@ -514,7 +562,8 @@ export class SplendorGame {
     player.reserved.push(reservedCard);
     
     this.log(`${player.name}: ${reservedCard.level}단계 카드 킵${gotGold ? ' (황금 +1)' : ''}`);
-    this.endTurn();
+    this.consecutivePassCount = 0;
+    const visitedNobles = this.endTurn();
     return {
       success: true,
       action: {
@@ -530,7 +579,7 @@ export class SplendorGame {
         fromDeck,
         gotGold,
       },
-      visitedNobles: [],
+      visitedNobles,
     };
   }
 
@@ -604,11 +653,9 @@ export class SplendorGame {
 
     const korMap = { white: '다이아', blue: '사파이어', green: '에메랄드', red: '루비', black: '오닉스' };
     this.log(`${player.name}: ${purchasedCard.level}단계 ${korMap[purchasedCard.color] || purchasedCard.color} 카드 구매 (+${purchasedCard.points} PV)`);
-    
-    // Check noble visit
-    const visitedNobles = this.checkNobles(player);
 
-    this.endTurn();
+    this.consecutivePassCount = 0;
+    const visitedNobles = this.endTurn();
     return {
       success: true,
       action: {
@@ -675,7 +722,8 @@ export class SplendorGame {
 
     // Clear flag and advance turn
     delete player.requiresGemReturn;
-    this.endTurn();
+    this.consecutivePassCount = 0;
+    const visitedNobles = this.endTurn();
 
     return {
       success: true,
@@ -684,7 +732,51 @@ export class SplendorGame {
         gemCounts: { ...cleanCounts },
         returnTotal,
       },
-      visitedNobles: [],
+      visitedNobles,
+    };
+  }
+
+  hasAnyLegalAction(playerId) {
+    if (this.status !== 'playing') return false;
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player) return false;
+    if (player.requiresGemReturn) return true;
+    for (const color of GEM_COLOR_LIST) {
+      if ((this.gems[color] || 0) > 0) return true;
+    }
+    for (const card of player.reserved || []) {
+      if (calculateCardPayment(player, card).affordable) return true;
+    }
+    for (let t = 1; t <= 3; t += 1) {
+      for (const card of this.board[t] || []) {
+        if (calculateCardPayment(player, card).affordable) return true;
+      }
+    }
+    if ((player.reserved?.length || 0) < 3) {
+      for (let t = 1; t <= 3; t += 1) {
+        if ((this.board[t]?.length || 0) > 0 || (this.decks[t]?.length || 0) > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // 5. Pass turn (only legal when zero other actions exist: empty bank + 3 reserved + 0 affordable cards)
+  passTurn(playerId) {
+    const turnErr = this.getTurnError(playerId);
+    if (turnErr) return { success: false, reason: turnErr };
+    if (this.hasAnyLegalAction(playerId)) {
+      return { success: false, reason: '수행 가능한 행동이 남아 있어 턴을 패스할 수 없습니다.' };
+    }
+    const player = this.getCurrentPlayer();
+    this.consecutivePassCount += 1;
+    this.log(`${player.name}: 수행 가능한 행동이 없어 턴을 패스했습니다.`);
+    const visitedNobles = this.endTurn();
+    return {
+      success: true,
+      action: { type: 'pass' },
+      visitedNobles,
     };
   }
 
@@ -733,6 +825,40 @@ export class SplendorGame {
     return eligibleNobles;
   }
 
+  finalizeMatchByStandings(candidates, { isStalemate = false } = {}) {
+    if (!Array.isArray(candidates) || candidates.length === 0) return;
+    let bestPlayers = [candidates[0]];
+    for (let i = 1; i < candidates.length; i++) {
+      const p = candidates[i];
+      const best = bestPlayers[0];
+      if (p.points > best.points) {
+        bestPlayers = [p];
+      } else if (p.points === best.points) {
+        if (p.cards.length < best.cards.length) {
+          bestPlayers = [p];
+        } else if (p.cards.length === best.cards.length) {
+          bestPlayers.push(p);
+        }
+      }
+    }
+    const bestPlayer = bestPlayers[0];
+    this.status = 'finished';
+    this.winner = bestPlayer;
+    this.winners = bestPlayers;
+    this.turnStartedAt = null;
+    this.turnDeadlineAt = null;
+    this.turnClockPaused = false;
+    this.turnPausedRemainingMs = null;
+    this.turnSequence += 1;
+    const prefix = isStalemate ? '교착 종료(전원 패스)! ' : '게임 종료! ';
+    if (bestPlayers.length > 1) {
+      const names = bestPlayers.map((p) => p.name).join(', ');
+      this.log(`${prefix}${names} 공동 우승 (${bestPlayer.points} PV, 카드 ${bestPlayer.cards.length}장)`);
+    } else {
+      this.log(`${prefix}${bestPlayer.name} 최종 우승 (${bestPlayer.points} PV)`);
+    }
+  }
+
   endTurn() {
     const player = this.getCurrentPlayer();
     const totalGems = Object.values(player.gems).reduce((a, b) => a + b, 0);
@@ -742,51 +868,33 @@ export class SplendorGame {
       player.requiresGemReturn = true;
       this.resetTurnClock();
       this.log(`${player.name}: 보석 한도 초과 (${totalGems}개 → ${totalGems - 10}개 반납 필요)`);
-      return;
+      return [];
     }
 
     delete player.requiresGemReturn;
     delete this.focusMap[player.id];
+
+    // Official Splendor rule: check noble visit at the end of EVERY completed turn (at most 1 per turn).
+    const visitedNobles = this.checkNobles(player);
+
+    // Stalemate termination if every player passed consecutively with zero legal moves
+    if (this.players.length > 0 && this.consecutivePassCount >= this.players.length) {
+      this.finalizeMatchByStandings(this.players, { isStalemate: true });
+      return visitedNobles;
+    }
 
     this.currentPlayerIndex = (this.currentPlayerIndex + 1) % this.players.length;
 
     if (this.currentPlayerIndex === 0) {
       const qualifiers = this.players.filter(p => p.points >= 15);
       if (qualifiers.length > 0) {
-        let bestPlayers = [qualifiers[0]];
-        for (let i = 1; i < qualifiers.length; i++) {
-          const p = qualifiers[i];
-          const best = bestPlayers[0];
-          if (p.points > best.points) {
-            bestPlayers = [p];
-          } else if (p.points === best.points) {
-            if (p.cards.length < best.cards.length) {
-              bestPlayers = [p];
-            } else if (p.cards.length === best.cards.length) {
-              bestPlayers.push(p);
-            }
-          }
-        }
-        const bestPlayer = bestPlayers[0];
-        this.status = 'finished';
-        this.winner = bestPlayer;
-        this.winners = bestPlayers;
-        this.turnStartedAt = null;
-        this.turnDeadlineAt = null;
-        this.turnClockPaused = false;
-        this.turnPausedRemainingMs = null;
-        this.turnSequence += 1;
-        if (bestPlayers.length > 1) {
-          const names = bestPlayers.map((p) => p.name).join(', ');
-          this.log(`게임 종료! ${names} 공동 우승 (${bestPlayer.points} PV, 카드 ${bestPlayer.cards.length}장)`);
-        } else {
-          this.log(`게임 종료! ${bestPlayer.name} 최종 우승 (${bestPlayer.points} PV)`);
-        }
-        return;
+        this.finalizeMatchByStandings(qualifiers, { isStalemate: false });
+        return visitedNobles;
       }
     }
 
     this.resetTurnClock({ transitionDelayMs: TURN_TRANSITION_GRACE_MS });
     this.log(`${this.players[this.currentPlayerIndex].name}의 차례입니다.`);
+    return visitedNobles;
   }
 }

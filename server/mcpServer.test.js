@@ -878,3 +878,164 @@ test('MCP hardening: private friend party rooms block anonymous reads, reserved 
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('MCP protocol audit fixes: get_broadcast_feed deltaTurns off-by-one, pass_turn tool, HTTP 404 unknown session, JSON parse 400, and finished private room timeline auth', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splendor-mcp-proto-'));
+  const roomManager = new RoomManager();
+  const replayStore = new ReplayStore(tempDir);
+
+  const agentCreated = roomManager.createAgentRoom({
+    seats: [
+      { seatType: 'mcp-agent', name: 'Agent A' },
+      { seatType: 'mcp-agent', name: 'Agent B' },
+    ],
+    agentTurnDurationMs: 0,
+  });
+  roomManager.startPartyRoom(agentCreated.roomCode, agentCreated.room.hostId);
+
+  const privFinished = roomManager.createPartyRoom({
+    hostPlayerId: 'priv_h1',
+    hostName: 'PrivHost',
+    socketId: 's_priv',
+  });
+  roomManager.joinPartyRoom(privFinished.roomCode, { playerId: 'priv_g1', name: 'PrivGuest', socketId: 's_g1' });
+  roomManager.startPartyRoom(privFinished.roomCode, 'priv_h1');
+  privFinished.room.game.status = 'finished';
+
+  const executeRecordedAction = (room, actorId, actionFn, { rationale = null } = {}) => {
+    const preCtx = capturePreActionContext(room.game, actorId);
+    const result = actionFn();
+    if (result?.success) {
+      if (room.matchRecorder) {
+        recordTurnAction(room.matchRecorder, room.game, preCtx, {
+          actorId,
+          action: result.action,
+          rationale,
+          visitedNobles: result.visitedNobles || [],
+        });
+      }
+      roomManager.notifyTurnWaiters(room);
+    }
+    return result;
+  };
+
+  const mcpRouter = createMcpExpressRouter({
+    roomManager,
+    replayStore,
+    executeRecordedAction,
+    broadcastRoomState: () => {},
+    emitCommentary: () => {},
+  });
+  const app = express();
+  app.use(express.json({ limit: '256kb' }));
+  app.use('/mcp', mcpRouter);
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const init = await mcpRpc(baseUrl, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'proto', version: '1' } },
+    });
+    const sid = init.sessionId;
+
+    // 1. Sequential get_broadcast_feed polling delivers exact deltaTurns (no off-by-one drop!)
+    const seqBefore = agentCreated.room.game.turnSequence;
+    const p0 = agentCreated.room.game.getCurrentPlayer();
+    const p0Tok = agentCreated.room.seatTokens.get(p0.id);
+
+    const takeRes = parseToolJson(
+      await mcpRpc(
+        baseUrl,
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'take_three_gems',
+            arguments: { roomCode: agentCreated.roomCode, colors: ['white', 'blue', 'green'] },
+          },
+        },
+        { sessionId: sid, bearerToken: p0Tok }
+      )
+    );
+    assert.equal(takeRes.ok, true);
+
+    const feedRes = parseToolJson(
+      await mcpRpc(
+        baseUrl,
+        {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'get_broadcast_feed',
+            arguments: { roomCode: agentCreated.roomCode, sinceTurnSequence: seqBefore },
+          },
+        },
+        { sessionId: sid, bearerToken: agentCreated.commentatorToken }
+      )
+    );
+    assert.equal(feedRes.ok, true);
+    assert.equal(feedRes.deltaTurns.length, 1, 'Sequential polling must receive the executed turn delta');
+
+    // 2. MCP pass_turn tool breaks zero-legal-action deadlock cleanly
+    const game = agentCreated.room.game;
+    const p1 = game.getCurrentPlayer();
+    const p1Tok = agentCreated.room.seatTokens.get(p1.id);
+    game.gems = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
+    const impossible = (id) => ({ id, level: 3, color: 'blue', points: 5, cost: { white: 7, red: 7 } });
+    for (const tier of [1, 2, 3]) game.board[tier] = [impossible(`b_${tier}`)];
+    p1.gems = { white: 2, blue: 2, green: 2, red: 2, black: 2, gold: 0 };
+    p1.discounts = { white: 0, blue: 0, green: 0, red: 0, black: 0 };
+    p1.reserved = [impossible('r1'), impossible('r2'), impossible('r3')];
+
+    const passRes = parseToolJson(
+      await mcpRpc(
+        baseUrl,
+        {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'pass_turn', arguments: { roomCode: agentCreated.roomCode } },
+        },
+        { sessionId: sid, bearerToken: p1Tok }
+      )
+    );
+    assert.equal(passRes.ok, true);
+
+    // 3. Unknown/expired MCP session returns HTTP 404 per Streamable HTTP spec
+    const expiredRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-session-id': 'nonexistent-session-id',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/list', params: {} }),
+    });
+    assert.equal(expiredRes.status, 404);
+
+    // 4. Finished private party room timeline still rejects anonymous readers
+    const privTimelineRes = await mcpRpc(
+      baseUrl,
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'resources/read',
+        params: { uri: `splendor://rooms/${privFinished.roomCode}/timeline` },
+      },
+      { sessionId: sid }
+    );
+    const privTimelineJson = JSON.parse(privTimelineRes.body.result.contents[0].text);
+    assert.equal(privTimelineJson.error, 'unauthorized');
+  } finally {
+    mcpRouter.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

@@ -99,7 +99,11 @@ export function isAllowedApiMutationOrigin(req, { corsOrigin = '', publicBaseUrl
   const rawHost = trustProxyEnabled
     ? req.headers['x-forwarded-host'] || req.headers.host || ''
     : req.headers.host || '';
-  const serverHost = String(rawHost).split(',')[0].trim().toLowerCase();
+  const hostParts = String(rawHost)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const serverHost = (hostParts.length > 0 ? hostParts[hostParts.length - 1] : '').toLowerCase();
   if (serverHost && parsed.host.toLowerCase() === serverHost) return true;
 
   const serverHostname = serverHost.replace(/:\d+$/, '');
@@ -126,6 +130,28 @@ export function isAllowedApiMutationOrigin(req, { corsOrigin = '', publicBaseUrl
   return false;
 }
 
+function parseTrustProxySetting(raw) {
+  if (raw === true) return 1;
+  if (raw === false || raw === null || raw === undefined || raw === '') return false;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) return raw === 0 ? false : raw;
+  const s = String(raw).trim().toLowerCase();
+  if (!s || s === '0' || s === 'false' || s === 'no') return false;
+  if (s === 'true' || s === 'yes') return 1;
+  if (/^\d+$/.test(s)) return Math.min(10, Number(s));
+  return s; // e.g., 'loopback', subnet CIDR
+}
+
+function resolveAllowedApiCorsOrigin(req, { corsOrigin = '', publicBaseUrl = '', isProd = false } = {}) {
+  const origin = req.headers.origin;
+  if (typeof origin !== 'string' || !origin.trim()) return null;
+  const cleanOrigin = origin.trim();
+  if ((corsOrigin || '').trim() === '*') return cleanOrigin;
+  if (isAllowedApiMutationOrigin(req, { corsOrigin, publicBaseUrl, isProd })) {
+    return cleanOrigin;
+  }
+  return null;
+}
+
 export function createSplendorServer({
   port = process.env.PORT || 3000,
   nodeEnv = process.env.NODE_ENV || 'development',
@@ -133,39 +159,88 @@ export function createSplendorServer({
   publicBaseUrl = (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
   replayDir = process.env.REPLAY_DIR || path.resolve(process.cwd(), 'data/replays'),
   maxRooms = undefined,
-  trustProxy = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true',
+  trustProxy = process.env.TRUST_PROXY ?? false,
+  frameAncestors = process.env.FRAME_ANCESTORS || '',
   agentRegistry: customAgentRegistry = null,
   agentAdminToken = process.env.AGENT_ADMIN_TOKEN || '',
   agentVerifyRateLimitPerMin = 6,
   geminiClient = null,
   geminiApiKey = undefined,
   geminiTurnDelayMs = 350,
+  geminiTimeoutMs = 25000,
+  geminiVerifyTimeoutMs = 12000,
   maxConcurrentGeminiCalls = 8,
 } = {}) {
   const isProd = nodeEnv === 'production';
   const app = express();
   app.disable('x-powered-by');
-  if (trustProxy) {
-    app.set('trust proxy', 1);
+  const parsedTrustProxy = parseTrustProxySetting(trustProxy);
+  if (parsedTrustProxy !== false) {
+    app.set('trust proxy', parsedTrustProxy);
   }
   app.use(express.json({ limit: '256kb' }));
 
-  // Baseline HTTP security headers (+ Content-Security-Policy in production)
+  // Graceful JSON syntax/body error handler so /mcp & /api never return Express HTML stack traces
+  app.use((err, req, res, next) => {
+    if (!err) {
+      next();
+      return;
+    }
+    const status = Number(err.status || err.statusCode) || 400;
+    const isJsonSyntax = err.type === 'entity.parse.failed' || err instanceof SyntaxError;
+    const isBodyTooLarge = err.type === 'entity.too.large';
+    if (req.path.startsWith('/mcp')) {
+      const echoOrigin = resolveAllowedApiCorsOrigin(req, { corsOrigin, publicBaseUrl, isProd });
+      if (echoOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', echoOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.status(isBodyTooLarge ? 413 : status).json({
+        jsonrpc: '2.0',
+        error: {
+          code: isJsonSyntax ? -32700 : -32600,
+          message: isBodyTooLarge ? 'Payload too large' : 'Parse error: Invalid JSON body',
+        },
+        id: null,
+      });
+      return;
+    }
+    if (req.path.startsWith('/api')) {
+      const echoOrigin = resolveAllowedApiCorsOrigin(req, { corsOrigin, publicBaseUrl, isProd });
+      if (echoOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', echoOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.status(isBodyTooLarge ? 413 : status).json({
+        ok: false,
+        error: isBodyTooLarge ? 'payload-too-large' : 'invalid-json',
+        message: isBodyTooLarge ? '요청 크기가 허용 한도를 초과했습니다.' : '유효한 JSON 형식이 아닙니다.',
+      });
+      return;
+    }
+    next(err);
+  });
+
+  // Baseline HTTP security headers (+ Content-Security-Policy in production).
+  // Allow configurable FRAME_ANCESTORS for Chromecast wrappers / AI Studio Preview iframes.
+  const effectiveFrameAncestors = (frameAncestors || '').trim() || "'self'";
   const prodCsp = [
     "default-src 'self'",
-    "script-src 'self' https://www.gstatic.com",
+    "script-src 'self' https://www.gstatic.com https://*.gstatic.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https://www.gstatic.com",
     "media-src 'self' blob:",
     "connect-src 'self' ws: wss: https:",
     "object-src 'none'",
     "base-uri 'self'",
-    "frame-ancestors 'self'",
+    `frame-ancestors ${effectiveFrameAncestors}`,
   ].join('; ');
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    if (effectiveFrameAncestors === "'self'" && req.query?.cast !== '1') {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    }
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (isProd) {
@@ -213,6 +288,25 @@ export function createSplendorServer({
   });
 
   app.get('/readyz', (_req, res) => {
+    if (serverClosing) {
+      res.status(503).json({
+        ok: false,
+        status: 'draining',
+        activeRooms: roomManager.rooms.size,
+        uptimeSec: Math.round(process.uptime()),
+      });
+      return;
+    }
+    const replayWritable = typeof replayStore.isWritable === 'function' ? replayStore.isWritable() : true;
+    if (!replayWritable) {
+      res.status(503).json({
+        ok: false,
+        status: 'storage-unwritable',
+        activeRooms: roomManager.rooms.size,
+        uptimeSec: Math.round(process.uptime()),
+      });
+      return;
+    }
     res.status(200).json({
       ok: true,
       status: 'ready',
@@ -221,10 +315,22 @@ export function createSplendorServer({
     });
   });
 
-  // Read-only Replay Archive REST API for the Web Replay Viewer (per-IP rate-limited, bounded Map)
+  // Scoped CORS & OPTIONS preflight for /api/* (supports Android WebView & cross-origin GitHub Pages)
   const MAX_RATE_BUCKETS = 10000;
   const apiRateBuckets = new Map();
   app.use('/api', (req, res, next) => {
+    const echoOrigin = resolveAllowedApiCorsOrigin(req, { corsOrigin, publicBaseUrl, isProd });
+    if (echoOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', echoOrigin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Agent-Admin-Token');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
     const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     const now = Date.now();
     if (!apiRateBuckets.has(ip) && apiRateBuckets.size >= MAX_RATE_BUCKETS) {
@@ -404,6 +510,7 @@ export function createSplendorServer({
           model: targetModel,
           apiKey: resolveEffectiveGeminiKey(),
           client: geminiClient,
+          timeoutMs: geminiVerifyTimeoutMs,
         }).finally(() => {
           inFlightVerifications.delete(targetModel);
         });
@@ -413,7 +520,9 @@ export function createSplendorServer({
 
       const isTransientFailure =
         !result.ok &&
-        (result.code === 'RESOURCE_EXHAUSTED' || result.code === 'GEMINI_UPSTREAM_ERROR');
+        (result.code === 'RESOURCE_EXHAUSTED' ||
+          result.code === 'GEMINI_UPSTREAM_ERROR' ||
+          result.code === 'GEMINI_TIMEOUT');
       agentRegistry.markModelVerification(result.model || targetModel, {
         ok: result.ok,
         latencyMs: result.latencyMs ?? null,
@@ -496,6 +605,7 @@ export function createSplendorServer({
       maxPlayers: room.maxPlayers || 4,
       publicBaseUrl: publicBaseUrl || null,
       status: game.status,
+      matchEpoch: game.matchEpoch || room.matchEpoch || 1,
       currentPlayerIndex: game.currentPlayerIndex,
       turnSequence: game.turnSequence,
       turnDurationMs: game.turnDurationMs,
@@ -617,27 +727,89 @@ export function createSplendorServer({
   }
 
   function buildHostMcpInfo(room) {
+    const seats = room.game.players.map((p, seatIndex) => ({
+      seatIndex,
+      playerId: p.id,
+      name: p.name,
+      seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
+      connected: p.seatType === 'mcp-agent' ? Boolean(p.agentMeta?.connected) : true,
+      agentMeta: p.agentMeta
+        ? {
+            provider: p.agentMeta.provider || null,
+            profileId: p.agentMeta.profileId || null,
+            model: p.agentMeta.model || null,
+            persona: p.agentMeta.persona || null,
+            clientName: p.agentMeta.clientName || null,
+            connected: Boolean(p.agentMeta.connected),
+            connectedAt: p.agentMeta.connectedAt || null,
+          }
+        : null,
+      token: room.seatTokens.get(p.id) || null,
+      openSlot: false,
+    }));
+    const openSlots = Math.max(0, (room.maxPlayers || seats.length) - seats.length);
+    for (let i = 0; i < openSlots; i += 1) {
+      seats.push({
+        seatIndex: seats.length,
+        playerId: null,
+        name: `초대 대기 좌석 ${seats.length + 1}`,
+        seatType: 'human',
+        connected: false,
+        agentMeta: null,
+        token: null,
+        openSlot: true,
+      });
+    }
     return {
       roomCode: room.roomCode,
       roomId: room.id,
+      maxPlayers: room.maxPlayers || seats.length,
+      openHumanSlots: openSlots,
       agentTurnDurationMs: room.game.agentTurnDurationMs ?? 60000,
       hostToken: room.hostToken,
       commentatorToken: room.commentatorToken,
-      seats: room.game.players.map((p, seatIndex) => ({
-        seatIndex,
-        playerId: p.id,
-        name: p.name,
-        seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
-        connected: p.seatType === 'mcp-agent' ? Boolean(p.agentMeta?.connected) : true,
-        agentMeta: p.agentMeta || null,
-        token: room.seatTokens.get(p.id) || null,
-      })),
+      seats,
     };
   }
 
   function getRoomSocketCount(roomId) {
     const members = io.sockets.adapter.rooms.get(roomId);
     return members ? members.size : 0;
+  }
+
+  function isLiveSocketId(socketId) {
+    return Boolean(socketId && io.sockets.sockets.has(socketId));
+  }
+
+  function abortRoomGeminiCall(room) {
+    if (room?.geminiAbortController) {
+      try {
+        room.geminiAbortController.abort(new Error('Gemini turn cancelled'));
+      } catch {
+        // ignore
+      }
+      room.geminiAbortController = null;
+    }
+  }
+
+  /**
+   * Detaches this socket from ANY prior party/local room session bindings so switching rooms
+   * never leaves stale socketIds pinning rooms forever or leaking private reserved cards to TV.
+   */
+  function detachSocketFromMemberRooms(socket, exceptRoomId = null) {
+    for (const room of [...roomManager.rooms.values()]) {
+      if (room.id === exceptRoomId || room.kind === 'sandbox') continue;
+      let cleared = false;
+      for (const [pId, session] of room.sessions.entries()) {
+        if (session.socketId !== socket.id) continue;
+        room.sessions.set(pId, { ...session, socketId: null });
+        cleared = true;
+      }
+      if (cleared && room.kind === 'party' && !hasActiveAudience(room)) {
+        abortRoomGeminiCall(room);
+        roomManager.clearTurnTimers(room);
+      }
+    }
   }
 
   function detachSocketFromSandbox(socket) {
@@ -742,14 +914,14 @@ export function createSplendorServer({
   }
 
   function hasActiveAudience(room) {
-    if (!room) return false;
+    if (!room || room.closed) return false;
     if (room.kind === 'sandbox') {
       return getRoomSocketCount(room.id) > 0;
     }
     if (room.kind === 'party') {
       if (getRoomSocketCount(`party-tv:${room.id}`) > 0) return true;
       for (const session of room.sessions.values()) {
-        if (session.socketId) return true;
+        if (isLiveSocketId(session.socketId)) return true;
       }
       if (room.turnWaiters?.size > 0) return true;
       return false;
@@ -818,23 +990,24 @@ export function createSplendorServer({
     }
 
     const expectedGame = game;
+    const expectedEpoch = game.matchEpoch || room.matchEpoch || 1;
     const expectedSeq = game.turnSequence;
     const expectedPlayerId = currentPlayer.id;
-    const turnKey = `${expectedSeq}:${expectedPlayerId}:${currentPlayer.requiresGemReturn ? 'ret' : 'act'}`;
+    const turnKey = `${expectedEpoch}:${expectedSeq}:${expectedPlayerId}:${currentPlayer.requiresGemReturn ? 'ret' : 'act'}`;
 
     // 1. Schedule built-in heuristic AI OR server-side Gemini AI move (never MCP external agents)
     const isGeminiAi = currentPlayer.seatType === 'gemini-agent';
     const isBuiltinAi = Boolean(
       currentPlayer.isAi && !isGeminiAi && currentPlayer.seatType !== 'mcp-agent'
     );
+    if (room.kind === 'party' && !hasActiveAudience(room)) {
+      abortRoomGeminiCall(room);
+      roomManager.clearTurnTimers(room);
+      return;
+    }
     if (isGeminiAi) {
-      // Do not burn billable Gemini API calls in completely unattended party/agent rooms
-      if (!hasActiveAudience(room)) {
-        roomManager.clearAiTimer(room);
-        roomManager.clearTimeoutTimer(room);
-        return;
-      }
       if (room.scheduledGeminiKey !== turnKey && room.failedGeminiKey !== turnKey) {
+        abortRoomGeminiCall(room);
         roomManager.clearAiTimer(room);
         room.scheduledGeminiKey = turnKey;
         currentPlayer.aiActive = true;
@@ -886,6 +1059,8 @@ export function createSplendorServer({
           }
 
           activeGeminiCalls += 1;
+          const callAbortController = new AbortController();
+          room.geminiAbortController = callAbortController;
           try {
             const decision = await decideGeminiMove({
               game: expectedGame,
@@ -893,7 +1068,13 @@ export function createSplendorServer({
               profile: profileMeta,
               apiKey: resolveEffectiveGeminiKey(),
               client: geminiClient,
+              timeoutMs: geminiTimeoutMs,
+              signal: callAbortController.signal,
             });
+
+            if (room.geminiAbortController === callAbortController) {
+              room.geminiAbortController = null;
+            }
 
             if (
               serverClosing ||
@@ -924,6 +1105,9 @@ export function createSplendorServer({
               recoverGeminiFailure(`행동 실행 실패 (${execRes?.reason || 'unknown'})`);
             }
           } catch (err) {
+            if (room.geminiAbortController === callAbortController) {
+              room.geminiAbortController = null;
+            }
             if (room.scheduledGeminiKey === turnKey) room.scheduledGeminiKey = null;
             if (
               !serverClosing &&
@@ -981,7 +1165,7 @@ export function createSplendorServer({
       return;
     }
 
-    const timeoutKey = `${expectedSeq}:${expectedPlayerId}:${game.turnDeadlineAt}`;
+    const timeoutKey = `${expectedEpoch}:${expectedSeq}:${expectedPlayerId}:${game.turnDeadlineAt}`;
     if (room.scheduledTimeoutKey !== timeoutKey) {
       roomManager.clearTimeoutTimer(room);
       room.scheduledTimeoutKey = timeoutKey;
@@ -997,6 +1181,7 @@ export function createSplendorServer({
         ) {
           return;
         }
+        abortRoomGeminiCall(room);
         const actor = room.game.getCurrentPlayer();
         if (!room.matchRecorder) room.matchRecorder = createMatchRecorder(room);
         const preCtx = capturePreActionContext(room.game, expectedPlayerId);
@@ -1074,20 +1259,30 @@ export function createSplendorServer({
     executeRecordedAction,
     broadcastRoomState,
     emitCommentary: emitCommentaryToRoom,
+    onWaiterAttached: (room) => scheduleRoomTimers(room),
   });
   app.use('/mcp', mcpRouter);
 
-  // Periodically prune long-idle abandoned sandbox & party rooms
+  // Periodically prune long-idle abandoned sandbox & party rooms (strictly verifying live socket IDs)
   const pruneInterval = setInterval(() => {
     const activeIds = new Set();
     for (const [roomId, room] of roomManager.rooms.entries()) {
       if (room.kind === 'sandbox' && getRoomSocketCount(roomId) > 0) {
         activeIds.add(roomId);
+        roomManager.touchHumanActivity(room);
       } else if (room.kind === 'party') {
+        // Scrub any stale session.socketId pointing to a disconnected socket
+        for (const [pId, sess] of room.sessions.entries()) {
+          if (sess.socketId && !isLiveSocketId(sess.socketId)) {
+            room.sessions.set(pId, { ...sess, socketId: null });
+          }
+        }
         const hasTv = getRoomSocketCount(`party-tv:${roomId}`) > 0;
-        const hasPlayers = [...room.sessions.values()].some((s) => Boolean(s.socketId));
-        if (hasTv || hasPlayers) {
+        const hasPlayers = [...room.sessions.values()].some((s) => isLiveSocketId(s.socketId));
+        const hasWaiters = (room.turnWaiters?.size || 0) > 0;
+        if (hasTv || hasPlayers || hasWaiters) {
           activeIds.add(roomId);
+          roomManager.touchHumanActivity(room);
         }
       }
     }
@@ -1145,10 +1340,12 @@ export function createSplendorServer({
     safeOn(socket, 'register-tv', (payload) => {
       detachSocketFromSandbox(socket);
       detachSocketFromPartyTv(socket);
+      detachSocketFromMemberRooms(socket);
       socket.data.authenticatedPlayerId = null;
       socket.data.hostRoomId = null;
 
       const rawCode = typeof payload.roomCode === 'string' ? payload.roomCode : null;
+      const providedHostToken = typeof payload.hostToken === 'string' ? payload.hostToken : null;
 
       if (rawCode) {
         const partyRoom = roomManager.getPartyRoomByCode(rawCode);
@@ -1163,6 +1360,10 @@ export function createSplendorServer({
         socket.data.partyTvChannel = tvChannel;
         socket.data.roomId = partyRoom.id;
         socket.data.isLocalTv = false;
+        if (providedHostToken && constantTimeTokenEqual(providedHostToken, partyRoom.hostToken)) {
+          socket.data.hostRoomId = partyRoom.id;
+          socket.data.authenticatedPlayerId = partyRoom.hostId || null;
+        }
         roomManager.touchHumanActivity(partyRoom);
         socket.emit('state-update', getMaskedState(partyRoom, null));
         scheduleRoomTimers(partyRoom);
@@ -1176,6 +1377,29 @@ export function createSplendorServer({
       socket.data.isLocalTv = true;
       socket.emit('state-update', getMaskedState(localRoom, null));
       console.log(`TV registered: ${socket.id}`);
+    });
+
+    // Reset the shared local TV+Mobile room cleanly back to an empty lobby (allowed when finished or confirmed)
+    safeOn(socket, 'reset-local-table', ({ explicitConfirm = false } = {}, ack) => {
+      const localRoom = roomManager.getLocalRoom();
+      const canReset = Boolean(
+        socket.data.isLocalTv ||
+          resolveAuthenticatedPlayerId(socket, localRoom) ||
+          localRoom.game.status === 'finished'
+      );
+      if (!canReset) {
+        socket.emit('error-message', '로컬 테이블을 초기화할 권한이 없습니다.');
+        if (ack) ack({ ok: false, reason: 'unauthorized' });
+        return;
+      }
+      const res = roomManager.resetLocalRoom({ explicitConfirm: Boolean(explicitConfirm) });
+      if (!res.reset) {
+        socket.emit('error-message', '진행 중인 로컬 게임을 초기화하려면 확인이 필요합니다.');
+        if (ack) ack({ ok: false, reason: res.reason });
+        return;
+      }
+      if (ack) ack({ ok: true });
+      broadcastRoomState(res.room);
     });
 
     // Leave TV / Cast display channels cleanly when returning to title screen
@@ -1201,6 +1425,7 @@ export function createSplendorServer({
         }
         detachSocketFromSandbox(socket);
         detachSocketFromPartyTv(socket);
+        detachSocketFromMemberRooms(socket);
 
         const created = roomManager.createPartyRoom({
           hostPlayerId: playerId,
@@ -1248,6 +1473,7 @@ export function createSplendorServer({
         }
         detachSocketFromSandbox(socket);
         detachSocketFromPartyTv(socket);
+        detachSocketFromMemberRooms(socket);
 
         const created = roomManager.createAgentRoom({
           hostPlayerId: playerId,
@@ -1328,6 +1554,8 @@ export function createSplendorServer({
 
         detachSocketFromSandbox(socket);
         detachSocketFromPartyTv(socket);
+        const targetRoomId = roomManager.resolvePartyRoomId(roomCode);
+        detachSocketFromMemberRooms(socket, targetRoomId);
 
         const joined = roomManager.joinPartyRoom(roomCode, {
           playerId,
@@ -1414,33 +1642,45 @@ export function createSplendorServer({
       console.log(`Party game started: ${res.room.id} (${res.room.game.players.length}p)`);
     });
 
-    safeOn(socket, 'leave-party-room', () => {
+    safeOn(socket, 'leave-party-room', ({ hostToken } = {}) => {
       const room = getActiveRoomForSocket(socket);
       const authPlayerId = socket.data.authenticatedPlayerId;
+      const isHostSocket = Boolean(
+        room &&
+          room.kind === 'party' &&
+          (isAuthenticatedHost(socket, room, hostToken) || (authPlayerId && room.hostId === authPlayerId))
+      );
       detachSocketFromPartyTv(socket);
-      if (room && room.kind === 'party' && authPlayerId) {
-        roomManager.clearDisconnectTimer(room, authPlayerId);
-        const session = room.sessions.get(authPlayerId);
-        if (session && session.socketId === socket.id) {
-          room.sessions.set(authPlayerId, { ...session, socketId: null });
+      detachSocketFromMemberRooms(socket);
+      if (room && room.kind === 'party') {
+        if (authPlayerId) {
+          roomManager.clearDisconnectTimer(room, authPlayerId);
+          const session = room.sessions.get(authPlayerId);
+          if (session && session.socketId === socket.id) {
+            room.sessions.set(authPlayerId, { ...session, socketId: null });
+          }
         }
         // If a non-host guest leaves before the game begins, free up their seat immediately
-        if (room.game.status === 'lobby' && room.hostId !== authPlayerId) {
+        if (room.game.status === 'lobby' && authPlayerId && room.hostId !== authPlayerId) {
           room.game.removePlayer(authPlayerId);
           room.sessions.delete(authPlayerId);
           room.sessionTokens.delete(authPlayerId);
           broadcastRoomState(room);
-        } else if (room.game.status === 'lobby' && room.hostId === authPlayerId) {
+        } else if (room.game.status === 'lobby' && isHostSocket) {
           // Reclaim abandoned solo/empty lobby rooms immediately when the host leaves so MAX_ROOMS cannot be exhausted
           const hasOtherConnectedHuman = [...room.sessions.entries()].some(
-            ([pId, sess]) => pId !== authPlayerId && Boolean(sess.socketId)
+            ([pId, sess]) => pId !== authPlayerId && isLiveSocketId(sess.socketId)
           );
           const hasConnectedAgent = room.game.players.some(
             (p) => p.seatType === 'mcp-agent' && Boolean(p.agentMeta?.connected)
           );
           if (!hasOtherConnectedHuman && !hasConnectedAgent) {
+            abortRoomGeminiCall(room);
             roomManager.closeRoom(room);
           }
+        } else if (!hasActiveAudience(room)) {
+          abortRoomGeminiCall(room);
+          roomManager.clearTurnTimers(room);
         }
       }
       socket.data.roomId = null;
@@ -1517,7 +1757,15 @@ export function createSplendorServer({
 
         detachSocketFromSandbox(socket);
         detachSocketFromPartyTv(socket);
+        detachSocketFromMemberRooms(socket, LOCAL_ROOM_ID);
         const localRoom = roomManager.getLocalRoom();
+        // Auto-reclaim a finished local-table when a new player tries to join and no seated players remain connected
+        if (localRoom.game.status === 'finished') {
+          const hasConnectedSeated = [...localRoom.sessions.values()].some((s) => isLiveSocketId(s.socketId));
+          if (!hasConnectedSeated) {
+            roomManager.resetLocalRoom({ explicitConfirm: false });
+          }
+        }
         const game = localRoom.game;
 
         const existingPlayer = game.players.find((p) => p.id === playerId);
@@ -1708,10 +1956,27 @@ export function createSplendorServer({
       if (ack) ack({ ok: true, changed: res.changed, paused: Boolean(room.game.turnClockPaused) });
     });
 
-    safeOn(socket, 'take-gems', ({ colors }) => {
+    function validateExpectedTurn(room, payload) {
+      if (!room?.game || !payload) return null;
+      if (
+        typeof payload.expectedMatchEpoch === 'number' &&
+        (room.game.matchEpoch || room.matchEpoch || 1) !== payload.expectedMatchEpoch
+      ) {
+        return '새 대전이 시작되어 이전 요청을 건너뛰었습니다.';
+      }
+      if (
+        typeof payload.expectedTurnSequence === 'number' &&
+        room.game.turnSequence !== payload.expectedTurnSequence
+      ) {
+        return '이미 턴이 진행되어 이전 요청을 건너뛰었습니다.';
+      }
+      return null;
+    }
+
+    function dispatchSocketGameplayAction(socket, payload, runAction) {
       const room = getActiveRoomForSocket(socket);
       if (!room) {
-        socket.emit('sandbox-session-missing', {});
+        socket.emit('sandbox-session-missing', { roomId: socket.data.roomId || null });
         return;
       }
       const authPlayerId = resolveAuthenticatedPlayerId(socket, room);
@@ -1719,67 +1984,51 @@ export function createSplendorServer({
         emitActionRejection(socket, room, null, '플레이어 인증이 필요합니다.');
         return;
       }
-      room.game.disableAutoMode(authPlayerId, { extendClock: false });
-      const res = executeRecordedAction(room, authPlayerId, () => room.game.takeThreeGems(authPlayerId, colors));
+      const seqErr = validateExpectedTurn(room, payload);
+      if (seqErr) {
+        emitActionRejection(socket, room, authPlayerId, seqErr);
+        return;
+      }
+      const res = executeRecordedAction(room, authPlayerId, () => {
+        const actionRes = runAction(room, authPlayerId);
+        if (actionRes?.success) {
+          room.game.disableAutoMode(authPlayerId, { extendClock: false });
+        }
+        return actionRes;
+      });
       if (!res.success) {
         emitActionRejection(socket, room, authPlayerId, res.reason);
       }
-    });
+    }
 
-    safeOn(socket, 'take-two-gems', ({ color }) => {
-      const room = getActiveRoomForSocket(socket);
-      if (!room) {
-        socket.emit('sandbox-session-missing', {});
-        return;
-      }
-      const authPlayerId = resolveAuthenticatedPlayerId(socket, room);
-      if (!authPlayerId) {
-        emitActionRejection(socket, room, null, '플레이어 인증이 필요합니다.');
-        return;
-      }
-      room.game.disableAutoMode(authPlayerId, { extendClock: false });
-      const res = executeRecordedAction(room, authPlayerId, () => room.game.takeTwoGems(authPlayerId, color));
-      if (!res.success) {
-        emitActionRejection(socket, room, authPlayerId, res.reason);
-      }
-    });
-
-    safeOn(socket, 'reserve-card', ({ cardId, tier }) => {
-      const room = getActiveRoomForSocket(socket);
-      if (!room) {
-        socket.emit('sandbox-session-missing', {});
-        return;
-      }
-      const authPlayerId = resolveAuthenticatedPlayerId(socket, room);
-      if (!authPlayerId) {
-        emitActionRejection(socket, room, null, '플레이어 인증이 필요합니다.');
-        return;
-      }
-      room.game.disableAutoMode(authPlayerId, { extendClock: false });
-      const res = executeRecordedAction(room, authPlayerId, () =>
-        room.game.reserveCard(authPlayerId, cardId, tier)
+    safeOn(socket, 'take-gems', (payload) => {
+      dispatchSocketGameplayAction(socket, payload, (room, authPlayerId) =>
+        room.game.takeThreeGems(authPlayerId, payload.colors)
       );
-      if (!res.success) {
-        emitActionRejection(socket, room, authPlayerId, res.reason);
-      }
     });
 
-    safeOn(socket, 'buy-card', ({ cardId }) => {
-      const room = getActiveRoomForSocket(socket);
-      if (!room) {
-        socket.emit('sandbox-session-missing', {});
-        return;
-      }
-      const authPlayerId = resolveAuthenticatedPlayerId(socket, room);
-      if (!authPlayerId) {
-        emitActionRejection(socket, room, null, '플레이어 인증이 필요합니다.');
-        return;
-      }
-      room.game.disableAutoMode(authPlayerId, { extendClock: false });
-      const res = executeRecordedAction(room, authPlayerId, () => room.game.buyCard(authPlayerId, cardId));
-      if (!res.success) {
-        emitActionRejection(socket, room, authPlayerId, res.reason);
-      }
+    safeOn(socket, 'take-two-gems', (payload) => {
+      dispatchSocketGameplayAction(socket, payload, (room, authPlayerId) =>
+        room.game.takeTwoGems(authPlayerId, payload.color)
+      );
+    });
+
+    safeOn(socket, 'reserve-card', (payload) => {
+      dispatchSocketGameplayAction(socket, payload, (room, authPlayerId) =>
+        room.game.reserveCard(authPlayerId, payload.cardId, payload.tier)
+      );
+    });
+
+    safeOn(socket, 'buy-card', (payload) => {
+      dispatchSocketGameplayAction(socket, payload, (room, authPlayerId) =>
+        room.game.buyCard(authPlayerId, payload.cardId)
+      );
+    });
+
+    safeOn(socket, 'pass-turn', (payload) => {
+      dispatchSocketGameplayAction(socket, payload, (room, authPlayerId) =>
+        room.game.passTurn(authPlayerId)
+      );
     });
 
     safeOn(
@@ -1809,22 +2058,10 @@ export function createSplendorServer({
       { maxPerSec: 8 }
     );
 
-    safeOn(socket, 'return-gems', ({ gemCounts }) => {
-      const room = getActiveRoomForSocket(socket);
-      if (!room) {
-        socket.emit('sandbox-session-missing', {});
-        return;
-      }
-      const authPlayerId = resolveAuthenticatedPlayerId(socket, room);
-      if (!authPlayerId) {
-        emitActionRejection(socket, room, null, '플레이어 인증이 필요합니다.');
-        return;
-      }
-      room.game.disableAutoMode(authPlayerId, { extendClock: false });
-      const res = executeRecordedAction(room, authPlayerId, () => room.game.returnGems(authPlayerId, gemCounts));
-      if (!res.success) {
-        emitActionRejection(socket, room, authPlayerId, res.reason);
-      }
+    safeOn(socket, 'return-gems', (payload) => {
+      dispatchSocketGameplayAction(socket, payload, (room, authPlayerId) =>
+        room.game.returnGems(authPlayerId, payload.gemCounts)
+      );
     });
 
     // Test-only reset hook: disabled completely in production
@@ -1913,6 +2150,8 @@ export function createSplendorServer({
           if (ack) ack({ ok: false, reason, message: msg });
           return;
         }
+        detachSocketFromPartyTv(socket);
+        detachSocketFromMemberRooms(socket);
         attachSocketToSandbox(socket, room.id);
         socket.data.authenticatedPlayerId = room.mode === 'pve' ? cleanHumanId : null;
         socket.data.hostRoomId = null;
@@ -1978,6 +2217,7 @@ export function createSplendorServer({
         explicitConfirm: Boolean(explicitConfirm),
       });
       if (reset) {
+        abortRoomGeminiCall(room);
         broadcastRoomState(room);
       } else {
         emitActionRejection(
@@ -2062,9 +2302,13 @@ export function createSplendorServer({
       }
       if (loggedPlayingDisconnect) {
         broadcastRoomState(room);
-      } else if (room.kind === 'party' && !hasActiveAudience(room)) {
-        roomManager.clearAiTimer(room);
       }
+      if (room.kind === 'party' && !hasActiveAudience(room)) {
+        abortRoomGeminiCall(room);
+        roomManager.clearTurnTimers(room);
+      }
+      // Also sweep any stale socketId references across other rooms (defense in depth)
+      detachSocketFromMemberRooms(socket, room.id);
     });
   });
 
@@ -2082,9 +2326,28 @@ export function createSplendorServer({
       });
       app.use(vite.middlewares);
     } else {
-      app.use(express.static(path.join(__dirname, '../dist')));
+      const distDir = path.join(__dirname, '../dist');
+      app.use(
+        '/assets',
+        express.static(path.join(distDir, 'assets'), {
+          maxAge: '1y',
+          immutable: true,
+        })
+      );
+      app.use(
+        express.static(distDir, {
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.html')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            } else if (/\.(webp|png|jpg|jpeg|svg|mp4|woff2?|mp3)$/i.test(filePath)) {
+              res.setHeader('Cache-Control', 'public, max-age=604800');
+            }
+          },
+        })
+      );
       app.get(/.*/, (_req, res) => {
-        res.sendFile(path.join(__dirname, '../dist/index.html'));
+        res.setHeader('Cache-Control', 'no-cache');
+        res.sendFile(path.join(distDir, 'index.html'));
       });
     }
   }
@@ -2092,25 +2355,39 @@ export function createSplendorServer({
   function close() {
     serverClosing = true;
     clearInterval(pruneInterval);
-    mcpRouter.close?.();
     const clearAll = () => {
       for (const room of [...roomManager.rooms.values()]) {
+        room.closed = true;
+        abortRoomGeminiCall(room);
         roomManager.clearTurnTimers(room);
         roomManager.clearIdlePauseTimer(room);
         roomManager.clearAllDisconnectTimers(room);
+        roomManager.notifyTurnWaiters(room);
       }
     };
     clearAll();
+    mcpRouter.close?.();
+    io.disconnectSockets?.(true);
+
     return new Promise((resolve) => {
-      io.close(() => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
         clearAll();
-        httpServer.closeAllConnections?.();
+        resolve();
+      };
+      // Actively close idle & open HTTP/SSE connections so io.close() cannot deadlock on active streams
+      httpServer.closeIdleConnections?.();
+      io.close(() => {
         if (httpServer.listening) {
-          httpServer.close(() => resolve());
+          httpServer.close(() => done());
+          httpServer.closeAllConnections?.();
         } else {
-          resolve();
+          done();
         }
       });
+      httpServer.closeAllConnections?.();
     });
   }
 
@@ -2140,8 +2417,39 @@ async function startServer() {
     console.log(`MCP Endpoint: http://localhost:${port}/mcp`);
     console.log(`=============================================`);
   });
+
+  let shuttingDown = false;
+  const handleShutdownSignal = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}; draining connections and shutting down gracefully...`);
+    const forceTimer = setTimeout(() => {
+      console.error('Graceful shutdown timed out; forcing exit.');
+      process.exit(1);
+    }, 10000);
+    if (typeof forceTimer.unref === 'function') forceTimer.unref();
+    instance
+      .close()
+      .then(() => {
+        clearTimeout(forceTimer);
+        process.exit(0);
+      })
+      .catch((err) => {
+        console.error('Shutdown error:', err?.message || err);
+        process.exit(1);
+      });
+  };
+
+  process.once('SIGTERM', () => handleShutdownSignal('SIGTERM'));
+  process.once('SIGINT', () => handleShutdownSignal('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled Promise Rejection:', reason);
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  startServer();
+  startServer().catch((err) => {
+    console.error('Fatal startup error:', err);
+    process.exit(1);
+  });
 }

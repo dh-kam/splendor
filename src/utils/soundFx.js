@@ -21,6 +21,8 @@ const BGM_SCHEDULE_AHEAD_SEC = 0.28;
 let audioCtx = null;
 let sfxBus = null;
 let bgmBus = null;
+let sharedNoiseBuffer = null;
+let lifecycleListenersAttached = false;
 
 let activeThemeId = DEFAULT_SOUND_THEME;
 let masterVolume = 0.78;
@@ -130,17 +132,59 @@ function getAudioEngine() {
     bgmBus.connect(compressor);
     compressor.connect(audioCtx.destination);
 
-    // Automatically start BGM and detach global unlock listeners once AudioContext is running
+    // Automatically start BGM and re-arm gesture unlock if iOS/WebView transitions to 'interrupted' or 'suspended'
     audioCtx.addEventListener('statechange', () => {
       if (audioCtx && audioCtx.state === 'running') {
         detachUnlockListenersFn?.();
-        if (bgmEnabled && !bgmRunning) {
+        if (bgmEnabled && !bgmRunning && (typeof document === 'undefined' || !document.hidden)) {
           startBgmLoop();
           return;
         }
+      } else if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
+        if (bgmRunning) {
+          bgmRunning = false;
+          if (bgmTimerId) {
+            clearInterval(bgmTimerId);
+            bgmTimerId = null;
+          }
+        }
+        initAudioUnlock();
       }
       syncDebugHook();
     });
+
+    if (!lifecycleListenersAttached && typeof document !== 'undefined') {
+      lifecycleListenersAttached = true;
+      const handleVisibilityChange = () => {
+        if (document.hidden) {
+          if (bgmTimerId) {
+            clearInterval(bgmTimerId);
+            bgmTimerId = null;
+            bgmRunning = false;
+          }
+          syncDebugHook();
+          return;
+        }
+        if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && hasUserGesture) {
+          audioCtx
+            .resume()
+            .then(() => {
+              if (audioCtx?.state === 'running' && bgmEnabled && !bgmRunning) {
+                startBgmLoop();
+              } else {
+                syncDebugHook();
+              }
+            })
+            .catch(() => {
+              initAudioUnlock();
+            });
+        } else if (audioCtx?.state === 'running' && bgmEnabled && !bgmRunning) {
+          startBgmLoop();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('pageshow', handleVisibilityChange);
+    }
   }
   syncDebugHook();
   return { ctx: audioCtx, sfxOut: sfxBus, bgmOut: bgmBus };
@@ -152,24 +196,26 @@ function withUnlockedAudio(callback) {
   const { ctx } = engine;
   if (ctx.state === 'running') {
     callback(engine);
-    if (bgmEnabled && !bgmRunning) {
+    if (bgmEnabled && !bgmRunning && (typeof document === 'undefined' || !document.hidden)) {
       startBgmLoop();
     }
     return;
   }
-  if (ctx.state === 'suspended') {
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
     ctx
       .resume()
       .then(() => {
         syncDebugHook();
         if (ctx.state === 'running') {
           callback(engine);
-          if (bgmEnabled && !bgmRunning) {
+          if (bgmEnabled && !bgmRunning && (typeof document === 'undefined' || !document.hidden)) {
             startBgmLoop();
           }
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        initAudioUnlock();
+      });
   }
 }
 
@@ -178,12 +224,12 @@ export function unlockAudio() {
   const engine = getAudioEngine();
   if (!engine) return false;
   const { ctx } = engine;
-  if (ctx.state === 'suspended') {
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
     playSilentUnlockPulse(ctx);
     ctx
       .resume()
       .then(() => {
-        if (ctx.state === 'running' && bgmEnabled && !bgmRunning) {
+        if (ctx.state === 'running' && bgmEnabled && !bgmRunning && (typeof document === 'undefined' || !document.hidden)) {
           startBgmLoop();
         } else {
           syncDebugHook();
@@ -193,7 +239,7 @@ export function unlockAudio() {
     return false;
   }
   if (ctx.state === 'running') {
-    if (bgmEnabled && !bgmRunning) {
+    if (bgmEnabled && !bgmRunning && (typeof document === 'undefined' || !document.hidden)) {
       startBgmLoop();
     } else {
       syncDebugHook();
@@ -279,6 +325,7 @@ function scheduleBgmVoice(ctx, dest, { freq, start, dur, peak, wave, lowpassHz, 
 }
 
 function tickBgmScheduler() {
+  if (typeof document !== 'undefined' && document.hidden) return;
   if (!bgmEnabled || !audioCtx || audioCtx.state !== 'running' || !bgmBus) return;
   const score = getBgmScore(activeThemeId);
   const stepSec = score.stepSec || 0.38;
@@ -516,6 +563,20 @@ function scheduleNotesOnEngine(engine, notes, volume = 1, themeId = activeThemeI
   });
 }
 
+function getSharedNoiseBuffer(ctx) {
+  if (sharedNoiseBuffer && sharedNoiseBuffer.sampleRate === ctx.sampleRate) {
+    return sharedNoiseBuffer;
+  }
+  const len = Math.max(4096, Math.floor(ctx.sampleRate * 0.35));
+  const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i += 1) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  sharedNoiseBuffer = buffer;
+  return sharedNoiseBuffer;
+}
+
 function scheduleNoiseBurst(engine, {
   volume = 0.65,
   durationSec = 0.07,
@@ -528,16 +589,9 @@ function scheduleNoiseBurst(engine, {
   const { ctx, sfxOut } = engine;
   const now = ctx.currentTime + delaySec;
 
-  const bufferSize = Math.max(256, Math.floor(ctx.sampleRate * durationSec));
-  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < bufferSize; i += 1) {
-    const env = Math.sin((i / bufferSize) * Math.PI);
-    data[i] = (Math.random() * 2 - 1) * env;
-  }
-
   const noise = ctx.createBufferSource();
-  noise.buffer = buffer;
+  noise.buffer = getSharedNoiseBuffer(ctx);
+  noise.loop = true;
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'bandpass';
@@ -554,7 +608,8 @@ function scheduleNoiseBurst(engine, {
   noise.connect(filter);
   filter.connect(gain);
   gain.connect(sfxOut);
-  noise.start(now);
+  noise.start(now, Math.random() * 0.12, durationSec + 0.01);
+  noise.stop(now + durationSec + 0.015);
 }
 
 /** Realistic ceramic/clay poker-chip clack transient */

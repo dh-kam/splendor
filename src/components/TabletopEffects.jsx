@@ -25,57 +25,24 @@ const AMBIENT_STARLIGHT = [
   { id: 20, left: '94%', top: '74%', size: 10, kind: 'star', tone: 'gold', delay: '-1.7s', dur: '2.1s' },
 ];
 
-// Lush, grand Renaissance celestial starfield exclusively for the Title/Setup Stage
+// Trimmed Renaissance celestial starfield for Title/Setup Stage (GPU layer-friendly)
 const SETUP_HERO_STARLIGHT = [
-  // Giant radiant 4-point hero stars (22px - 34px) — crisp fast fade/scale bloom
-  { id: 'h1', left: '6%', top: '12%', size: 30, kind: 'hero-star', tone: 'gold', delay: '-0.1s', dur: '2.1s' },
-  { id: 'h2', left: '14%', top: '26%', size: 22, kind: 'hero-star', tone: 'pearl', delay: '-1.2s', dur: '2.4s' },
-  { id: 'h3', left: '24%', top: '9%', size: 28, kind: 'hero-star', tone: 'gold', delay: '-0.7s', dur: '1.9s' },
-  { id: 'h4', left: '34%', top: '16%', size: 19, kind: 'hero-star', tone: 'sapphire', delay: '-1.6s', dur: '2.2s' },
-  { id: 'h5', left: '66%', top: '11%', size: 26, kind: 'hero-star', tone: 'gold', delay: '-0.5s', dur: '2.0s' },
-  { id: 'h6', left: '76%', top: '21%', size: 32, kind: 'hero-star', tone: 'pearl', delay: '-1.4s', dur: '2.3s' },
-  { id: 'h7', left: '86%', top: '10%', size: 28, kind: 'hero-star', tone: 'gold', delay: '-0.9s', dur: '1.85s' },
-  { id: 'h8', left: '94%', top: '28%', size: 24, kind: 'hero-star', tone: 'amber', delay: '-1.8s', dur: '2.25s' },
-  { id: 'h9', left: '4%', top: '52%', size: 26, kind: 'hero-star', tone: 'pearl', delay: '-0.4s', dur: '2.5s' },
-  { id: 'h10', left: '95%', top: '56%', size: 30, kind: 'hero-star', tone: 'gold', delay: '-1.1s', dur: '2.05s' },
-  { id: 'h11', left: '7%', top: '84%', size: 28, kind: 'hero-star', tone: 'amber', delay: '-1.5s', dur: '2.15s' },
-  { id: 'h12', left: '91%', top: '85%', size: 26, kind: 'hero-star', tone: 'pearl', delay: '-0.3s', dur: '2.0s' },
-  { id: 'h13', left: '49%', top: '6%', size: 24, kind: 'hero-star', tone: 'gold', delay: '-1.0s', dur: '1.95s' },
-  { id: 'h14', left: '53%', top: '92%', size: 22, kind: 'hero-star', tone: 'gold', delay: '-1.7s', dur: '2.3s' },
-
-  // Medium sparkling constellation stars (13px - 20px)
-  { id: 'm1', left: '11%', top: '6%', size: 16, kind: 'star', tone: 'pearl', delay: '-0.3s', dur: '1.7s' },
-  { id: 'm2', left: '19%', top: '19%', size: 18, kind: 'star', tone: 'amber', delay: '-1.1s', dur: '2.0s' },
-  { id: 'm3', left: '29%', top: '28%', size: 15, kind: 'star', tone: 'gold', delay: '-0.6s', dur: '1.85s' },
-  { id: 'm4', left: '39%', top: '8%', size: 17, kind: 'star', tone: 'pearl', delay: '-1.5s', dur: '2.1s' },
-  { id: 'm5', left: '59%', top: '18%', size: 16, kind: 'star', tone: 'sapphire', delay: '-0.9s', dur: '1.9s' },
-  { id: 'm6', left: '71%', top: '7%', size: 19, kind: 'star', tone: 'gold', delay: '-1.3s', dur: '1.75s' },
-  { id: 'm7', left: '82%', top: '33%', size: 17, kind: 'star', tone: 'pearl', delay: '-0.2s', dur: '2.15s' },
-  { id: 'm8', left: '91%', top: '42%', size: 18, kind: 'star', tone: 'gold', delay: '-1.4s', dur: '1.8s' },
-  { id: 'm9', left: '3%', top: '35%', size: 16, kind: 'star', tone: 'gold', delay: '-0.8s', dur: '2.05s' },
-  { id: 'm10', left: '5%', top: '68%', size: 19, kind: 'star', tone: 'sapphire', delay: '-1.6s', dur: '2.2s' },
-  { id: 'm11', left: '18%', top: '91%', size: 18, kind: 'star', tone: 'gold', delay: '-0.5s', dur: '1.85s' },
-  { id: 'm12', left: '33%', top: '94%', size: 15, kind: 'star', tone: 'pearl', delay: '-1.2s', dur: '2.05s' },
-  { id: 'm13', left: '68%', top: '93%', size: 17, kind: 'star', tone: 'amber', delay: '-0.7s', dur: '1.9s' },
-  { id: 'm14', left: '81%', top: '90%', size: 19, kind: 'star', tone: 'gold', delay: '-1.0s', dur: '1.75s' },
-  { id: 'm15', left: '96%', top: '70%', size: 17, kind: 'star', tone: 'pearl', delay: '-1.7s', dur: '2.15s' },
-  { id: 'm16', left: '12%', top: '46%', size: 14, kind: 'star', tone: 'gold', delay: '-0.4s', dur: '1.95s' },
-
-  // Large luminous golden bokeh stardust motes floating upward
+  { id: 'h1', left: '6%', top: '12%', size: 28, kind: 'hero-star', tone: 'gold', delay: '-0.1s', dur: '2.1s' },
+  { id: 'h3', left: '24%', top: '9%', size: 26, kind: 'hero-star', tone: 'gold', delay: '-0.7s', dur: '1.9s' },
+  { id: 'h6', left: '76%', top: '21%', size: 30, kind: 'hero-star', tone: 'pearl', delay: '-1.4s', dur: '2.3s' },
+  { id: 'h7', left: '86%', top: '10%', size: 26, kind: 'hero-star', tone: 'gold', delay: '-0.9s', dur: '1.85s' },
+  { id: 'h9', left: '4%', top: '52%', size: 24, kind: 'hero-star', tone: 'pearl', delay: '-0.4s', dur: '2.5s' },
+  { id: 'h10', left: '95%', top: '56%', size: 28, kind: 'hero-star', tone: 'gold', delay: '-1.1s', dur: '2.05s' },
+  { id: 'h11', left: '7%', top: '84%', size: 26, kind: 'hero-star', tone: 'amber', delay: '-1.5s', dur: '2.15s' },
+  { id: 'h12', left: '91%', top: '85%', size: 24, kind: 'hero-star', tone: 'pearl', delay: '-0.3s', dur: '2.0s' },
   { id: 'b1', left: '9%', top: '74%', size: 14, kind: 'bokeh', tone: 'gold', delay: '-0.5s', dur: '11s' },
-  { id: 'b2', left: '22%', top: '60%', size: 10, kind: 'bokeh', tone: 'pearl', delay: '-2.4s', dur: '13s' },
-  { id: 'b3', left: '44%', top: '24%', size: 12, kind: 'bokeh', tone: 'gold', delay: '-1.1s', dur: '12s' },
   { id: 'b4', left: '62%', top: '86%', size: 15, kind: 'bokeh', tone: 'amber', delay: '-3.6s', dur: '10.5s' },
-  { id: 'b5', left: '78%', top: '64%', size: 12, kind: 'bokeh', tone: 'gold', delay: '-0.8s', dur: '12.5s' },
   { id: 'b6', left: '89%', top: '38%', size: 14, kind: 'bokeh', tone: 'pearl', delay: '-4.2s', dur: '11.5s' },
-  { id: 'b7', left: '31%', top: '82%', size: 11, kind: 'bokeh', tone: 'sapphire', delay: '-2.1s', dur: '14s' },
-  { id: 'b8', left: '95%', top: '18%', size: 13, kind: 'bokeh', tone: 'gold', delay: '-1.7s', dur: '11s' },
 ];
 
 const SETUP_SHOOTING_STARS = [
   { id: 's1', left: '16%', top: '8%', delay: '1.2s', dur: '7.5s' },
   { id: 's2', left: '64%', top: '5%', delay: '4.8s', dur: '8.6s' },
-  { id: 's3', left: '82%', top: '22%', delay: '8.4s', dur: '9.2s' },
 ];
 
 const SLAM_SPARKS = [
@@ -195,7 +162,7 @@ export const VelvetAmbience = memo(function VelvetAmbience({ variant = 'tabletop
  * Keyed per second so every numeral (10 -> 1) slams in with kinetic weight,
  * shockwave ring, and golden-crimson ember sparks without blocking tabletop clicks.
  */
-export function TurnCountdownSlamOverlay({
+export const TurnCountdownSlamOverlay = memo(function TurnCountdownSlamOverlay({
   secondsLeft,
   lifted = false,
   autoMode = false,
@@ -244,10 +211,14 @@ export function TurnCountdownSlamOverlay({
     </>
   );
 
+  // Avoid 1-Hz assertive screen-reader interruption; politely announce only milestone thresholds
+  const shouldAnnounce = secondsLeft === 10 || secondsLeft === 5 || secondsLeft <= 3;
+
   return (
     <div
       className={`fx-countdown-slam-stage ${lifted ? 'is-lifted' : ''} ${isCritical ? 'is-critical' : ''} ${autoMode ? 'is-auto-mode' : ''}`}
-      aria-live="assertive"
+      aria-live={shouldAnnounce ? 'polite' : 'off'}
+      aria-atomic="true"
       aria-label={`${autoMode ? 'AUTO 모드 ' : ''}남은 턴 시간 ${secondsLeft}초`}
       data-countdown-slam={secondsLeft}
       data-countdown-auto={autoMode ? 'true' : 'false'}
@@ -273,7 +244,7 @@ export function TurnCountdownSlamOverlay({
       )}
     </div>
   );
-}
+});
 
 /**
  * Subtle floating gold-leaf calligraphic 'Your Turn' ribbon anchored directly
@@ -281,7 +252,7 @@ export function TurnCountdownSlamOverlay({
  * Keyed by turnSequence so each new turn begins with a graceful upward glide
  * and gold-leaf gleam before settling into a whisper-soft float.
  */
-export function PortraitTurnBanner({ turnSequence, urgent = false }) {
+export const PortraitTurnBanner = memo(function PortraitTurnBanner({ turnSequence, urgent = false }) {
   return (
     <div
       key={`your-turn-${turnSequence ?? 0}`}
@@ -342,14 +313,14 @@ export function PortraitTurnBanner({ turnSequence, urgent = false }) {
       </div>
     </div>
   );
-}
+});
 
 /**
  * Subtle Renaissance screen fade & gilded filigree flourish triggered whenever
  * a player concludes their turn and passes initiative to the next merchant.
  * Non-blocking (pointer-events: none) and compositor-only so gameplay stays instant.
  */
-export function TurnTransitionCrest({ transition }) {
+export const TurnTransitionCrest = memo(function TurnTransitionCrest({ transition }) {
   if (!transition || transition.hideCrest) return null;
 
   const isSelf = Boolean(transition.isSelf);
@@ -415,7 +386,7 @@ export function TurnTransitionCrest({ transition }) {
       <div className="fx-turn-transition-rule is-right" aria-hidden="true" />
     </div>
   );
-}
+});
 
 function TurnTransitionFlourish({ transition, showCrest = true }) {
   if (!transition) return null;
@@ -450,7 +421,7 @@ function TurnTransitionFlourish({ transition, showCrest = true }) {
   );
 }
 
-export function TabletopEffectsLayer({
+export const TabletopEffectsLayer = memo(function TabletopEffectsLayer({
   flyingChips,
   flyingCards,
   sparkles,
@@ -618,4 +589,4 @@ export function TabletopEffectsLayer({
       )}
     </div>
   );
-}
+});

@@ -52,33 +52,38 @@ const SEAT_TYPE_LABELS = {
 const SPEED_OPTIONS = [1, 1.5, 2];
 
 function describeAction(action) {
-  if (!action) return '행동 정보 없음';
+  if (!action || typeof action !== 'object') return '행동 정보 없음';
   switch (action.type) {
     case 'buy-card': {
       const c = action.card;
-      const colorName = GEM_META[c?.color]?.short || c?.color || '';
+      const colorName = GEM_META[c?.color]?.short || (typeof c?.color === 'string' ? c.color : '');
       return `${action.fromReserved ? '[킵 카드] ' : ''}${c?.level || ''}단계 ${colorName} 카드 구매 (+${c?.points || 0} PV)`;
     }
     case 'reserve-card': {
       const c = action.card;
-      return `${action.fromDeck ? '[덱 비공개] ' : ''}${c?.level || ''}단계 카드 킵${action.gotGold ? ' · 황금 +1' : ''}`;
+      const tier = c?.level || action.tier || '';
+      return `${action.fromDeck ? '[덱 비공개] ' : ''}${tier}단계 카드 킵${action.gotGold ? ' · 황금 +1' : ''}`;
     }
     case 'take-gems': {
-      const names = (action.colors || []).map((c) => GEM_META[c]?.short || c).join(', ');
+      const colors = Array.isArray(action.colors) ? action.colors : [];
+      const names = colors.map((c) => GEM_META[c]?.short || String(c)).join(', ');
       return `보석 3색 채집 (${names})`;
     }
     case 'take-two-gems': {
-      const name = GEM_META[action.color]?.short || action.color || '';
+      const name = GEM_META[action.color]?.short || (typeof action.color === 'string' ? action.color : '');
       return `${name} 보석 2개 채집`;
     }
     case 'return-gems': {
-      const parts = Object.entries(action.gemCounts || {})
-        .filter(([, cnt]) => cnt > 0)
+      const counts = action.gemCounts && typeof action.gemCounts === 'object' ? action.gemCounts : {};
+      const parts = Object.entries(counts)
+        .filter(([, cnt]) => Number(cnt) > 0)
         .map(([c, cnt]) => `${GEM_META[c]?.short || c} ${cnt}`);
       return `초과 보석 반납 (${parts.join(', ')})`;
     }
+    case 'pass':
+      return '턴 패스 (합법 행동 없음)';
     default:
-      return action.type;
+      return typeof action.type === 'string' ? action.type : '행동 정보 없음';
   }
 }
 
@@ -90,14 +95,19 @@ function formatDurationMs(ms) {
 
 function summarizeReplayForList(replay, source = 'local') {
   const players = replay.finalStandings?.length ? replay.finalStandings : replay.initialPlayers || [];
+  const playTurns = Array.isArray(replay.turns)
+    ? replay.turns.filter((t) => t && t.action?.type !== 'return-gems').length
+    : 0;
+  const coWinners = Array.isArray(replay.winners) && replay.winners.length > 0 ? replay.winners : replay.winner ? [replay.winner] : [];
   return {
     matchId: replay.matchId,
     roomCode: replay.roomCode || null,
     mode: replay.mode || source,
     startedAt: replay.startedAt,
     finishedAt: replay.finishedAt || new Date().toISOString(),
-    totalTurns: replay.turns?.length || 0,
-    winner: replay.winner || players[0] || null,
+    totalTurns: playTurns,
+    winner: coWinners[0] || players[0] || null,
+    winners: coWinners,
     source,
   };
 }
@@ -117,6 +127,7 @@ export function MatchReplay({
 }) {
   const baseUrl = apiOrigin ? apiOrigin.replace(/\/+$/, '') : '';
   const fileInputRef = useRef(null);
+  const scrubberRef = useRef(null);
 
   const [serverReplays, setServerReplays] = useState([]);
   const [localReplaysMap, setLocalReplaysMap] = useState(() => {
@@ -186,6 +197,14 @@ export function MatchReplay({
 
   const loadReplayList = useCallback(async () => {
     if (staticMode) {
+      const refreshed = {};
+      for (const saved of listBrowserReplays()) {
+        const checked = validateReplayJson(saved);
+        if (checked.valid && !refreshed[checked.replay.matchId]) {
+          refreshed[checked.replay.matchId] = checked.replay;
+        }
+      }
+      setLocalReplaysMap((prev) => ({ ...prev, ...refreshed }));
       setLoadingList(false);
       return;
     }
@@ -235,7 +254,7 @@ export function MatchReplay({
   const isLocalSelected = Boolean(selectedMatchId && localReplaysMap[selectedMatchId]);
 
   useEffect(() => {
-    if (!selectedMatchId || isLocalSelected) return undefined;
+    if (staticMode || !selectedMatchId || isLocalSelected) return undefined;
     let cancelled = false;
     Promise.all([
       fetch(`${baseUrl}/api/replays/${encodeURIComponent(selectedMatchId)}`),
@@ -263,7 +282,7 @@ export function MatchReplay({
     return () => {
       cancelled = true;
     };
-  }, [baseUrl, selectedMatchId, isLocalSelected]);
+  }, [baseUrl, selectedMatchId, isLocalSelected, staticMode]);
 
   const activeReplay = useMemo(() => {
     if (!selectedMatchId) return null;
@@ -271,6 +290,10 @@ export function MatchReplay({
     if (fetchedReplay?.matchId === selectedMatchId) return fetchedReplay;
     return null;
   }, [selectedMatchId, localReplaysMap, fetchedReplay]);
+
+  const isDetailLoading = Boolean(
+    loadingDetail || (!staticMode && selectedMatchId && !isLocalSelected && !activeReplay && !errorMsg)
+  );
 
   const activeAnalysis = useMemo(() => {
     if (!activeReplay) return null;
@@ -303,12 +326,14 @@ export function MatchReplay({
     return () => clearTimeout(timer);
   }, [isPlaying, activeReplay, clampedStep, maxStep, playbackSpeed]);
 
-  // Keyboard navigation for fast turn-by-turn stepping
+  // Keyboard navigation for fast turn-by-turn stepping (scoped so volume sliders are never hijacked)
   useEffect(() => {
     if (!activeReplay || activeTab !== 'board') return undefined;
     const onKeyDown = (e) => {
       const tag = e.target?.tagName?.toLowerCase();
-      if (tag === 'input' && e.target?.type !== 'range') return;
+      const isReplayScrubber =
+        e.target === scrubberRef.current || e.target?.classList?.contains('replay-scrubber-range');
+      if (tag === 'input' && !isReplayScrubber) return;
       if (tag === 'textarea' || tag === 'select') return;
 
       if (e.key === 'ArrowLeft') {
@@ -442,6 +467,18 @@ export function MatchReplay({
 
   const currentTurn = frame?.currentTurn || null;
   const actionCard = currentTurn?.action?.card || null;
+  const playTurnTotal = frame?.playTurnCount ?? maxStep;
+  const coWinnerIdSet = useMemo(() => {
+    const ids = new Set();
+    if (Array.isArray(activeReplay?.winners) && activeReplay.winners.length > 0) {
+      activeReplay.winners.forEach((w) => {
+        if (w?.id) ids.add(w.id);
+      });
+    } else if (activeReplay?.winner?.id) {
+      ids.add(activeReplay.winner.id);
+    }
+    return ids;
+  }, [activeReplay]);
 
   return (
     <div className="steam-modal-card replay-theater-shell" data-testid="match-replay">
@@ -462,7 +499,8 @@ export function MatchReplay({
           <h2 className="modal-title">경기 기보 · 시각 보드 복기</h2>
           {activeReplay && (
             <span className="replay-header-meta numeric">
-              {activeReplay.roomCode ? `방 ${activeReplay.roomCode}` : activeReplay.mode} · 총 {maxStep}턴
+              {activeReplay.roomCode ? `방 ${activeReplay.roomCode}` : activeReplay.mode} · 총 {playTurnTotal}턴
+              {playTurnTotal !== maxStep ? ` (${maxStep}스텝)` : ''}
             </span>
           )}
         </div>
@@ -504,8 +542,8 @@ export function MatchReplay({
             className="dock-icon-btn"
             style={{ width: 32, height: 32 }}
             onClick={loadReplayList}
-            aria-label="서버 기보 목록 새로고침"
-            title="서버 기보 목록 새로고침"
+            aria-label={staticMode ? '로컬 저장 기보 새로고침' : '서버 기보 목록 새로고침'}
+            title={staticMode ? '로컬 저장 기보 새로고침' : '서버 기보 목록 새로고침'}
           >
             <RefreshCw size={14} />
           </button>
@@ -573,7 +611,9 @@ export function MatchReplay({
                   <div className="replay-item-top">
                     <span className="replay-item-winner">
                       <Trophy size={13} color="#e2bd6d" aria-hidden="true" />
-                      {item.winner?.name || '무승부'} ({item.winner?.points ?? 0}점)
+                      {Array.isArray(item.winners) && item.winners.length > 1
+                        ? `${item.winners.map((w) => w.name).join(' · ')} 공동 우승 (${item.winner?.points ?? 0}점)`
+                        : `${item.winner?.name || '무승부'} (${item.winner?.points ?? 0}점)`}
                     </span>
                     <span className="replay-item-turns numeric">{item.totalTurns}턴</span>
                   </div>
@@ -592,7 +632,7 @@ export function MatchReplay({
 
         {/* Right Primary Stage */}
         <section className="replay-stage-pane">
-          {loadingDetail ? (
+          {isDetailLoading ? (
             <p className="replay-empty-note">경기 기보와 보드 스냅샷을 불러오는 중...</p>
           ) : !activeReplay || !frame ? (
             <div className="replay-empty-stage">
@@ -613,7 +653,7 @@ export function MatchReplay({
                     onClick={() => setActiveTab('board')}
                     data-testid="replay-board-tab"
                   >
-                    <BookOpen size={14} aria-hidden="true" /> 시각 보드 복기 ({maxStep}턴)
+                    <BookOpen size={14} aria-hidden="true" /> 시각 보드 복기 ({playTurnTotal}턴)
                   </button>
                   <button
                     type="button"
@@ -722,6 +762,7 @@ export function MatchReplay({
 
                     <div className="replay-scrubber-track-wrap">
                       <input
+                        ref={scrubberRef}
                         type="range"
                         min={0}
                         max={maxStep}
@@ -880,11 +921,23 @@ export function MatchReplay({
                           const roman = tier === 3 ? 'III' : tier === 2 ? 'II' : 'I';
                           const cards = frame.board.board[tier] || [];
                           const deckLeft = frame.board.deckCounts[tier] ?? 0;
+                          const deckDelta = frame.deckDeltas?.[tier] || 0;
                           return (
                             <div key={tier} className="replay-tier-row" data-replay-tier={tier}>
-                              <div className={`replay-deck-tile tier-${tier}`} title={`${roman}단계 남은 덱 ${deckLeft}장`}>
+                              <div
+                                className={`replay-deck-tile tier-${tier} ${deckDelta !== 0 ? 'is-changed' : ''}`}
+                                title={`${roman}단계 남은 덱 ${deckLeft}장`}
+                              >
                                 <span className="replay-deck-roman">{roman}</span>
                                 <span className="replay-deck-left numeric">{deckLeft}</span>
+                                {deckDelta !== 0 && (
+                                  <span
+                                    className="replay-deck-delta numeric"
+                                    data-testid={`replay-deck-delta-${tier}`}
+                                  >
+                                    {deckDelta > 0 ? `+${deckDelta}` : deckDelta}
+                                  </span>
+                                )}
                               </div>
                               <div className="replay-tier-cards">
                                 {[0, 1, 2, 3].map((slotIdx) => {
@@ -948,8 +1001,7 @@ export function MatchReplay({
                       <div className="replay-players-stack">
                         {frame.players.map((p, idx) => {
                           const isActor = p.id === frame.actorId;
-                          const isWinner =
-                            frame.isFinal && activeReplay.winner?.id && activeReplay.winner.id === p.id;
+                          const isWinner = frame.isFinal && coWinnerIdSet.has(p.id);
                           return (
                             <div
                               key={p.id}
@@ -989,9 +1041,11 @@ export function MatchReplay({
                                       key={color}
                                       className="replay-econ-col"
                                       title={`${GEM_META[color]?.label}: 할인 ${disc}, 보석 ${gem}`}
+                                      aria-label={`${GEM_META[color]?.short} 할인 ${disc} 보석 ${gem}`}
                                     >
                                       <span className={`opp-mini-card cost-${color} ${disc === 0 ? 'is-zero' : ''}`}>
-                                        {disc}
+                                        <span className="econ-symbol" aria-hidden="true">{GEM_META[color]?.symbol}</span>
+                                        <span>{disc}</span>
                                       </span>
                                       <span className={`opp-mini-chip cost-${color} ${gem === 0 ? 'is-zero' : ''}`}>
                                         {gem}
@@ -1020,6 +1074,23 @@ export function MatchReplay({
                                   )}
                                 </div>
                               </div>
+                              {Array.isArray(p.reservedCards) && p.reservedCards.length > 0 && (
+                                <div className="replay-player-reserves" aria-label={`${p.name} 킵 카드 목록`}>
+                                  <span className="replay-reserve-label">킵:</span>
+                                  {p.reservedCards.map((rc) => (
+                                    <span
+                                      key={rc.id}
+                                      className="replay-reserve-pill numeric"
+                                      title={`${rc.level}단계 ${GEM_META[rc.color]?.label || rc.color} (${rc.points} PV)`}
+                                    >
+                                      <FacetedGemSvg color={rc.color} size={11} />
+                                      <span>
+                                        T{rc.level} · {rc.points}PV
+                                      </span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           );
                         })}

@@ -436,3 +436,52 @@ test('3rd-pass hardening: listPublicRooms hides private party rooms, joinAgentSe
   assert.equal(specHijack.reason, 'sandbox-ownership-mismatch');
 });
 
+test('matchEpoch increments on restart & wakes turnAdvance waiters, party AI gets builtin-ai seatType, and MCP-created human seats stay joinable', async () => {
+  const manager = new RoomManager();
+
+  // 1. Party AI merchant is classified as seatType='builtin-ai', never 'human'
+  const party = manager.createPartyRoom({ hostPlayerId: 'h1', hostName: 'Host', socketId: 's1' });
+  const aiAdded = manager.addAiPlayerToPartyRoom(party.roomCode, 'h1');
+  assert.equal(aiAdded.ok, true);
+  const addedBot = party.room.game.players.find((p) => p.isAi);
+  assert.ok(addedBot);
+  assert.equal(addedBot.seatType, 'builtin-ai');
+
+  // 2. Restarting a match monotonically increments matchEpoch and wakes waitForTurnAdvance
+  manager.startPartyRoom(party.roomCode, 'h1');
+  const epochBefore = party.room.matchEpoch;
+  party.room.game.turnSequence = 14;
+  const waiterPromise = manager.waitForTurnAdvance(party.room, 14, 5000);
+  const restarted = manager.restartRoom(party.room, {
+    trigger: 'explicit-user-restart',
+    explicitConfirm: true,
+  });
+  assert.equal(restarted.reset, true);
+  assert.equal(party.room.matchEpoch, epochBefore + 1);
+  assert.equal(party.room.game.turnSequence, 1);
+  const woken = await waiterPromise;
+  assert.equal(woken.reason, 'match-restarted');
+
+  // 3. MCP createAgentRoom (hostPlayerId=null) with human seat leaves open human slot joinable by real player
+  const mcpRoom = manager.createAgentRoom({
+    hostPlayerId: null,
+    seats: [
+      { seatType: 'human', name: '초대할 인간' },
+      { seatType: 'mcp-agent', name: 'MCP Bot' },
+    ],
+  });
+  assert.equal(mcpRoom.ok, true);
+  assert.equal(mcpRoom.room.maxPlayers, 2);
+  assert.equal(mcpRoom.room.game.players.length, 1); // Only MCP Bot seated; human seat is open!
+  assert.equal(mcpRoom.seats.some((s) => s.openSlot === true && s.seatType === 'human'), true);
+
+  const realHumanJoin = manager.joinPartyRoom(mcpRoom.roomCode, {
+    playerId: 'real_human_1',
+    name: '실제 플레이어',
+    socketId: 's_real',
+  });
+  assert.equal(realHumanJoin.ok, true);
+  assert.equal(mcpRoom.room.game.players.length, 2);
+});
+
+

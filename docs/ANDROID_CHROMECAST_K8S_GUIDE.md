@@ -31,19 +31,25 @@ docker build -t splendor-guild:latest .
 ### 필수 환경 변수
 - `NODE_ENV=production`
 - `PORT=3000`
+- `TRUST_PROXY=1` (NGINX Ingress 뒤 단일 프록시 홉 기준; Cloudflare/ALB 등 2홉 구성이면 `2`)
 - `PUBLIC_BASE_URL=https://splendor.yourdomain.com` (QR 초대 링크에 사용될 공인 HTTPS 도메인)
 - `CORS_ORIGIN=https://splendor.yourdomain.com` (Android 로컬 WebView 자산 사용 시 `,https://appassets.androidplatform.net` 추가)
+- `MCP_CREATE_ROOM_TOKEN=<강력한 랜덤 토큰>` (프로덕션 `/mcp` 방 생성 인증 필수)
+- `AGENT_ADMIN_TOKEN=<선택 관리자 토큰>` (설정 시 `/api/agents/*` 변경 API 보호)
+- `FRAME_ANCESTORS='self'` (외부 Cast 래퍼 페이지나 임베드 환경이 필요할 때만 허용 오리진 추가)
 
-### Kubernetes Probe & Ingress 권장 설정
+### Kubernetes Probe, PVC & Ingress 권장 설정
 - **Liveness Probe**: `GET /healthz` (HTTP 200)
-- **Readiness Probe**: `GET /readyz` (HTTP 200)
-- **Replica 주의**: 현재 방 상태는 프로세스 메모리(`server/roomManager.js`)에 저장되므로 기본 **`replicas: 1`** 권장 (다중 Pod 확장 시 Redis Adapter + Ingress Sticky Session 필요).
-- **NGINX Ingress 예시 주석** (WebSocket 유지):
+- **Readiness Probe**: `GET /readyz` (정상 HTTP 200 / 드레인 중 또는 스토리지 쓰기 불가 시 HTTP 503)
+- **Replica & PVC 주의**:
+  - 현재 방 상태는 프로세스 메모리(`server/roomManager.js`)에 저장되므로 기본 **`replicas: 1`** 권장.
+  - `/app/data/replays`에 `ReadWriteOnce` PVC를 마운트할 때는 `spec.strategy.type: Recreate`와 Pod `securityContext.fsGroup: 1000` (`node` UID/GID)을 반드시 설정하세요 (미설정 시 RWO Multi-Attach 교착 또는 비루트 `EACCES` 발생).
+- **community `ingress-nginx` 예시 주석** (WebSocket 유지):
   ```yaml
   annotations:
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
-    nginx.ingress.kubernetes.io/websocket-services: "splendor-service"
   ```
 
 ---

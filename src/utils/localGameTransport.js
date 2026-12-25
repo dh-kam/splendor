@@ -6,7 +6,7 @@
 import { SplendorGame } from '../../server/game.js';
 import { executeAutoMove } from '../../server/autoMove.js';
 import { safeStorageGet, safeStorageSet } from './safeStorage.js';
-import { sanitizeHttpOrigin } from './castBridge.js';
+import { sanitizeHttpOrigin, resolveServerOrigin } from './castBridge.js';
 
 const BROWSER_REPLAYS_KEY = 'splendor_local_replays_v1';
 const MAX_BROWSER_REPLAYS = 10;
@@ -83,25 +83,38 @@ export function shouldUseLocalGameTransport({
   bridgeServerUrl = typeof window !== 'undefined' ? window.SplendorAndroid?.getServerUrl?.() || '' : '',
   search = typeof window !== 'undefined' ? window.location.search : '',
   hostname = typeof window !== 'undefined' ? window.location.hostname : '',
+  windowOrigin = typeof window !== 'undefined' ? window.location.origin : '',
+  allowedServerOrigins = typeof import.meta !== 'undefined'
+    ? import.meta.env?.VITE_ALLOWED_SERVER_ORIGINS || ''
+    : '',
 } = {}) {
   // Explicit server override always wins -> connect to real Socket.IO server
   if (sanitizeHttpOrigin(bridgeServerUrl)) return false;
   if (sanitizeHttpOrigin(serverUrlEnv)) return false;
 
-  try {
-    const params = new URLSearchParams(search || '');
-    if (sanitizeHttpOrigin(params.get('server') || '')) return false;
-  } catch {
-    // ignore malformed query
+  const isStatic =
+    String(staticEnv) === '1' ||
+    String(staticEnv).toLowerCase() === 'true' ||
+    (typeof hostname === 'string' && hostname.toLowerCase().endsWith('.github.io'));
+
+  if (!isStatic) return false;
+
+  // Only leave static local mode for ?server= when resolveServerOrigin will actually accept that backend origin
+  const effectiveWindowOrigin =
+    sanitizeHttpOrigin(windowOrigin) || (hostname ? `https://${hostname}` : '');
+  const resolved = resolveServerOrigin({
+    search,
+    envServerUrl: serverUrlEnv,
+    bridgeServerUrl,
+    windowOrigin: effectiveWindowOrigin,
+    allowedServerOrigins,
+    staticEnv: isStatic ? '1' : '',
+  });
+  if (resolved && resolved !== effectiveWindowOrigin) {
+    return false;
   }
 
-  if (String(staticEnv) === '1' || String(staticEnv).toLowerCase() === 'true') {
-    return true;
-  }
-  if (typeof hostname === 'string' && hostname.toLowerCase().endsWith('.github.io')) {
-    return true;
-  }
-  return false;
+  return true;
 }
 
 const REMOTE_ONLY_NOTICE =
@@ -156,6 +169,7 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
       maxPlayers: 4,
       publicBaseUrl: null,
       status: game.status,
+      matchEpoch: game.matchEpoch || room.matchEpoch || 1,
       currentPlayerIndex: game.currentPlayerIndex,
       turnSequence: game.turnSequence,
       turnDurationMs: game.turnDurationMs,
@@ -407,16 +421,26 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
         const preActor = capturePlayerSnap(actor);
         const startedBefore = room.game.turnStartedAt;
         let retPreActor = null;
+        let retSeqBefore = null;
         const result = executeAutoMove(room.game, expectedId, {
           isTimeout: true,
           onPrimaryAction: ({ action, visitedNobles }) => {
             recordStep(expectedId, preActor, expectedSeq, startedBefore, action, visitedNobles || [], true);
             if (room.game.getCurrentPlayer()?.id === expectedId && room.game.getCurrentPlayer()?.requiresGemReturn) {
               retPreActor = capturePlayerSnap(room.game.getCurrentPlayer());
+              retSeqBefore = room.game.turnSequence;
             }
           },
           onAutoReturn: ({ action }) => {
-            recordStep(expectedId, retPreActor || preActor, room.game.turnSequence, Date.now(), action, [], true);
+            recordStep(
+              expectedId,
+              retPreActor || preActor,
+              retSeqBefore ?? expectedSeq + 1,
+              Date.now(),
+              action,
+              [],
+              true
+            );
           },
         });
         if (result.success) {
@@ -434,7 +458,7 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
     }
   };
 
-  const runHumanAction = (playerId, actionFn) => {
+  const runHumanAction = (playerId, payload, actionFn) => {
     if (!room?.game) {
       dispatch('sandbox-session-missing', {});
       return;
@@ -444,7 +468,20 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
       dispatch('error-message', '플레이어 인증이 필요합니다.');
       return;
     }
-    room.game.disableAutoMode(playerId, { extendClock: false });
+    if (
+      typeof payload?.expectedMatchEpoch === 'number' &&
+      (room.game.matchEpoch || room.matchEpoch || 1) !== payload.expectedMatchEpoch
+    ) {
+      dispatch('state-update', buildMaskedState());
+      return;
+    }
+    if (
+      typeof payload?.expectedTurnSequence === 'number' &&
+      room.game.turnSequence !== payload.expectedTurnSequence
+    ) {
+      dispatch('state-update', buildMaskedState());
+      return;
+    }
     const preActor = capturePlayerSnap(actor);
     const seqBefore = room.game.turnSequence;
     const startedBefore = room.game.turnStartedAt;
@@ -454,17 +491,42 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
       dispatch('state-update', buildMaskedState());
       return;
     }
+    room.game.disableAutoMode(playerId, { extendClock: false });
     recordStep(playerId, preActor, seqBefore, startedBefore, res.action, res.visitedNobles || [], false);
     broadcastAndSchedule();
   };
 
-  const createSandbox = ({ roomId, mode = 'pve', count = 3, playerId, playerName = '' }) => {
+  const canResetLocalRoom = (trigger = 'unknown', explicitConfirm = false) => {
+    if (!room?.game) return true;
+    const st = room.game.status;
+    if (st === 'lobby' || st === 'finished') return true;
+    if (trigger === 'new-match-from-lobby' && room.leftToSetup) return true;
+    if (trigger === 'explicit-user-restart' && explicitConfirm === true) return true;
+    return false;
+  };
+
+  const createSandbox = ({
+    roomId,
+    mode = 'pve',
+    count = 3,
+    playerId,
+    playerName = '',
+    trigger = 'new-match-from-lobby',
+    explicitConfirm = false,
+  }) => {
+    if (room && !canResetLocalRoom(trigger, Boolean(explicitConfirm))) {
+      dispatch('state-update', buildMaskedState());
+      scheduleTimers();
+      return;
+    }
     clearTimers();
     const cleanRoomId =
       typeof roomId === 'string' && roomId.startsWith('sandbox:')
         ? roomId
         : `sandbox:${roomId || 'local'}`;
+    const nextEpoch = (room?.matchEpoch || 0) + 1;
     const game = new SplendorGame();
+    game.matchEpoch = nextEpoch;
     const resolvedMode = mode === 'spec' ? 'spec' : 'pve';
     const totalPlayers = count === 4 ? 4 : 3;
 
@@ -486,6 +548,8 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
     room = {
       id: cleanRoomId,
       mode: resolvedMode,
+      matchEpoch: nextEpoch,
+      leftToSetup: false,
       game,
       lastSavedMatchId: null,
       recorder: null,
@@ -494,14 +558,21 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
     broadcastAndSchedule();
   };
 
-  const restartSandbox = () => {
+  const restartSandbox = ({ trigger = 'end-of-game', explicitConfirm = false } = {}) => {
     if (!room?.game) {
       dispatch('sandbox-session-missing', {});
       return;
     }
+    if (!canResetLocalRoom(trigger, Boolean(explicitConfirm))) {
+      dispatch('error-message', '진행 중인 대전을 임의로 초기화할 수 없습니다.');
+      dispatch('state-update', buildMaskedState());
+      return;
+    }
     clearTimers();
     const prevPlayers = [...room.game.players];
+    room.matchEpoch = (room.matchEpoch || 1) + 1;
     const nextGame = new SplendorGame();
+    nextGame.matchEpoch = room.matchEpoch;
     for (const p of prevPlayers) {
       nextGame.addPlayer(p.id, p.name, {
         isAi: Boolean(p.isAi),
@@ -511,6 +582,7 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
     nextGame.start();
     nextGame.log('새 게임이 시작되었습니다.');
     room.game = nextGame;
+    room.leftToSetup = false;
     room.lastSavedMatchId = null;
     initRecorder(room);
     broadcastAndSchedule();
@@ -544,22 +616,24 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
           }
           break;
         case 'leave-sandbox':
+          if (room) room.leftToSetup = true;
           clearTimers();
           break;
         case 'restart-game':
-          restartSandbox();
+          restartSandbox(payload);
           break;
         case 'cancel-auto-mode':
           if (room?.game && payload.playerId) {
             const { changed } = room.game.disableAutoMode(payload.playerId, { extendClock: true });
             if (changed) broadcastAndSchedule();
+            else dispatch('state-update', buildMaskedState());
             if (typeof ack === 'function') ack({ ok: true, changed });
           } else if (typeof ack === 'function') {
             ack({ ok: false });
           }
           break;
         case 'set-turn-clock-pause':
-          if (room?.game && payload.playerId) {
+          if (room?.game && room.mode === 'pve' && payload.playerId) {
             const res = payload.paused
               ? room.game.pauseTurnClock(payload.playerId)
               : room.game.resumeTurnClock(payload.playerId);
@@ -572,21 +646,24 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
           }
           break;
         case 'take-gems':
-          runHumanAction(payload.playerId, () => room.game.takeThreeGems(payload.playerId, payload.colors));
+          runHumanAction(payload.playerId, payload, () => room.game.takeThreeGems(payload.playerId, payload.colors));
           break;
         case 'take-two-gems':
-          runHumanAction(payload.playerId, () => room.game.takeTwoGems(payload.playerId, payload.color));
+          runHumanAction(payload.playerId, payload, () => room.game.takeTwoGems(payload.playerId, payload.color));
           break;
         case 'buy-card':
-          runHumanAction(payload.playerId, () => room.game.buyCard(payload.playerId, payload.cardId));
+          runHumanAction(payload.playerId, payload, () => room.game.buyCard(payload.playerId, payload.cardId));
           break;
         case 'reserve-card':
-          runHumanAction(payload.playerId, () =>
+          runHumanAction(payload.playerId, payload, () =>
             room.game.reserveCard(payload.playerId, payload.cardId, payload.tier)
           );
           break;
+        case 'pass-turn':
+          runHumanAction(payload.playerId, payload, () => room.game.passTurn(payload.playerId));
+          break;
         case 'return-gems':
-          runHumanAction(payload.playerId, () => room.game.returnGems(payload.playerId, payload.gemCounts));
+          runHumanAction(payload.playerId, payload, () => room.game.returnGems(payload.playerId, payload.gemCounts));
           break;
         case 'focus-card':
           if (room?.game && room.game.setFocus(payload.playerId, payload.cardId)) {

@@ -2,8 +2,8 @@
    STEAM SETUP / TITLE SCREEN (Full-Viewport Renaissance Stage)
 ========================================================= */
 .setup-stage {
-  height: 100vh;
-  min-height: 700px;
+  min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -12,7 +12,8 @@
   padding: clamp(10px, 1.4vh, 18px) clamp(24px, 3.6vw, 56px) clamp(10px, 1.4vh, 16px);
   gap: clamp(10px, 1.4vh, 16px);
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   isolation: isolate;
 }
 
@@ -591,20 +592,12 @@
 
 @keyframes fx-seal-breathe {
   0%, 100% {
-    transform: scale(1);
-    box-shadow:
-      0 10px 26px rgba(0, 0, 0, 0.68),
-      0 0 0 6px rgba(226, 189, 109, 0.16),
-      0 0 30px rgba(226, 189, 109, 0.36),
-      inset 0 2px 7px rgba(255, 255, 255, 0.65);
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.94;
   }
   50% {
-    transform: scale(1.04);
-    box-shadow:
-      0 14px 30px rgba(0, 0, 0, 0.72),
-      0 0 0 9px rgba(245, 212, 128, 0.24),
-      0 0 46px rgba(255, 224, 134, 0.65),
-      inset 0 2px 9px rgba(255, 255, 255, 0.82);
+    transform: translate3d(0, 0, 0) scale(1.04);
+    opacity: 1;
   }
 }
 
@@ -715,13 +708,26 @@
   transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
 }
 
-.btn-gilded-primary:hover {
+.btn-gilded-primary:hover:not(:disabled) {
   filter: brightness(1.07);
   transform: translateY(-1px);
 }
 
-.btn-gilded-primary:active {
+.btn-gilded-primary:active:not(:disabled) {
   transform: translateY(1px);
+}
+
+.btn-gilded-primary:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
+  transform: none;
+  box-shadow: none;
+}
+
+.btn-gilded-primary:disabled::after {
+  animation: none;
+  opacity: 0;
 }
 
 .btn-gilded-secondary {
@@ -741,10 +747,47 @@
   transition: all 0.16s ease;
 }
 
-.btn-gilded-secondary:hover {
+.btn-gilded-secondary:hover:not(:disabled) {
   border-color: var(--gold-bright);
   background: rgba(58, 36, 57, 0.9);
   color: var(--gold-bright);
+}
+
+.btn-gilded-secondary:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+  filter: grayscale(0.35);
+  transform: none;
+}
+
+.setup-static-banner {
+  grid-column: 1 / -1;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(74, 48, 18, 0.82);
+  border: 1.5px solid rgba(242, 207, 122, 0.65);
+  color: #fff3c7;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.setup-static-banner code {
+  background: rgba(15, 8, 18, 0.6);
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: #fde68a;
+}
+
+.mcp-gemini-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #f4d898;
+  line-height: 1.45;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(226, 189, 109, 0.1);
+  border: 1px solid rgba(226, 189, 109, 0.25);
 }
 
 .local-multi-grid {

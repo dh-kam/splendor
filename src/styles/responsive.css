@@ -1294,40 +1294,42 @@
     height: 5px;
   }
 
-  .steam-dev-card {
+  .steam-tabletop .steam-dev-card {
     border-radius: 7px;
   }
 
-  .steam-card-front-face {
+  .steam-tabletop .steam-card-front-face {
     border-width: 1.2px;
   }
 
-  .steam-card-header {
+  .steam-tabletop .steam-card-header {
     height: 25%;
-    min-height: clamp(14px, calc(var(--card-h) * 0.25), 28px);
+    min-height: clamp(14px, calc(var(--card-h, 100px) * 0.25), 28px);
     padding: 1px 4px;
   }
 
-  .steam-card-pv {
-    font-size: clamp(0.78rem, calc(var(--card-h) * 0.16), 1.08rem);
+  .steam-tabletop .steam-card-pv {
+    font-size: clamp(0.78rem, calc(var(--card-h, 100px) * 0.16), 1.08rem);
     -webkit-text-stroke: 2px #1c101b;
   }
 
-  .steam-card-gem-svg {
-    width: clamp(12px, calc(var(--card-h) * 0.2), 20px);
-    height: clamp(12px, calc(var(--card-h) * 0.2), 20px);
+  .steam-tabletop .steam-card-gem-svg {
+    width: clamp(12px, calc(var(--card-h, 100px) * 0.2), 20px);
+    height: clamp(12px, calc(var(--card-h, 100px) * 0.2), 20px);
   }
 
-  .steam-card-costs {
+  .steam-tabletop .steam-card-costs {
     padding: 1px 3px 2px;
-    gap: clamp(1px, calc(var(--card-h) * 0.012), 2px);
+    gap: clamp(1px, calc(var(--card-h, 100px) * 0.012), 2px);
   }
 
-  .steam-cost-pip {
-    width: clamp(9px, calc(var(--card-h) * 0.138), 16px);
-    height: clamp(9px, calc(var(--card-h) * 0.138), 16px);
+  .steam-tabletop .steam-cost-pip {
+    min-width: clamp(11px, calc(var(--card-h, 100px) * 0.145), 18px);
+    width: auto;
+    height: clamp(10px, calc(var(--card-h, 100px) * 0.138), 16px);
+    padding: 0 2px;
     border-width: 1px;
-    font-size: clamp(0.5rem, calc(var(--card-h) * 0.088), 0.68rem);
+    font-size: clamp(0.48rem, calc(var(--card-h, 100px) * 0.084), 0.66rem);
   }
 
   /* 6-Stack Horizontal Chip Bank Bar */
@@ -1401,6 +1403,11 @@
 
   .dock-utils {
     gap: 2px;
+  }
+
+  /* Avoid duplicating top-bar BGM/SFX/Theme buttons on narrow portrait docks so merchant identity stays readable */
+  .dock-audio-dup-btn {
+    display: none;
   }
 
   .dock-icon-btn {
@@ -1497,7 +1504,7 @@
   }
 
   .dock-reserved-empty,
-  .steam-dev-card.is-compact {
+  .steam-tabletop .steam-dev-card.is-compact {
     width: 34px;
     height: 49px;
     border-radius: 5px;
@@ -1513,25 +1520,27 @@
     height: 11px;
   }
 
-  .steam-dev-card.is-compact .steam-card-header {
+  .steam-tabletop .steam-dev-card.is-compact .steam-card-header {
     min-height: 15px;
     padding: 1px 2px;
   }
 
-  .steam-dev-card.is-compact .steam-card-pv {
+  .steam-tabletop .steam-dev-card.is-compact .steam-card-pv {
     font-size: 0.72rem;
     -webkit-text-stroke: 1.4px #1c101b;
   }
 
-  .steam-dev-card.is-compact .steam-card-gem-svg {
+  .steam-tabletop .steam-dev-card.is-compact .steam-card-gem-svg {
     width: 12px;
     height: 12px;
   }
 
-  .steam-dev-card.is-compact .steam-cost-pip {
-    width: 11px;
+  .steam-tabletop .steam-dev-card.is-compact .steam-cost-pip {
+    min-width: 12px;
+    width: auto;
     height: 11px;
-    font-size: 0.52rem;
+    padding: 0 1px;
+    font-size: 0.5rem;
     border-width: 1px;
   }
 
@@ -1716,8 +1725,43 @@
   }
 }
 
-/* 4. Smartphone Landscape Compact Tabletop (iPhone 17 Pro 874x402, Galaxy S26 Ultra 915x412) */
+/* 4. Smartphone Landscape Compact Tabletop & Setup (iPhone 17 Pro 874x402, Galaxy S26 Ultra 915x412) */
 @media (max-height: 540px) and (orientation: landscape) {
+  .setup-stage {
+    height: auto;
+    min-height: 100dvh;
+    justify-content: flex-start;
+    padding: 50px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left));
+    gap: 10px;
+  }
+
+  .setup-stage .setup-sound-corner-group {
+    top: 6px;
+    right: max(10px, env(safe-area-inset-right));
+    gap: 5px;
+  }
+
+  .setup-stage .setup-sound-corner-btn {
+    padding: 4px 8px;
+    font-size: 0.72rem;
+  }
+
+  .setup-stage .emblem-wordmark,
+  .setup-stage .emblem-wordmark-shadow,
+  .setup-stage .emblem-wordmark-glow {
+    font-size: clamp(2.4rem, 9vh, 3.6rem);
+    padding: 0 12px 6px;
+  }
+
+  .setup-stage .setup-tab-btn {
+    padding: 6px 12px;
+    font-size: 0.82rem;
+  }
+
+  .setup-stage .setup-workspace {
+    max-height: none;
+  }
+
   .steam-tabletop {
     --dock-h: 64px;
     --top-bar-h: 30px;
@@ -1731,6 +1775,10 @@
     inset: 0;
     height: 100%;
     max-height: 100dvh;
+  }
+
+  .steam-tabletop.has-gem-pick .steam-playmat {
+    padding-bottom: 42px;
   }
 
   .tabletop-top-bar {
@@ -1920,7 +1968,7 @@
 
   .steam-chip-slot {
     width: auto;
-    height: 48px;
+    height: clamp(32px, calc((100dvh - var(--dock-h) - var(--top-bar-h) - 20px) / 6), 44px);
     flex-direction: row;
     align-items: flex-end;
     justify-content: flex-end;
@@ -1929,9 +1977,9 @@
   }
 
   .steam-chip-stack-visual {
-    transform: scale(0.56);
+    transform: scale(0.5);
     transform-origin: right bottom;
-    margin: 0 0 0 -26px;
+    margin: 0 0 0 -28px;
   }
 
   .steam-chip-count {
@@ -1992,12 +2040,13 @@
 
   .floating-gem-bar {
     position: fixed;
-    bottom: calc(var(--dock-h) + 6px);
+    bottom: calc(var(--dock-h) + 4px);
     left: 50%;
     transform: translateX(-50%);
     width: max-content;
     max-width: calc(100vw - 16px);
     margin: 0;
+    padding: 3px 10px;
     z-index: 40;
   }
 

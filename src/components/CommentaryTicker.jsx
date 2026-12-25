@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Radio, ChevronDown, ChevronUp, X } from 'lucide-react';
 
 const TONE_LABELS = {
@@ -13,7 +13,7 @@ const TONE_LABELS = {
  * the tabletop & Chromecast TV view whenever an Omniscient Commentator AI Agent
  * posts live play-by-play commentary.
  */
-export function CommentaryTicker({ commentary = [] }) {
+export const CommentaryTicker = memo(function CommentaryTicker({ commentary = [] }) {
   const [expanded, setExpanded] = useState(false);
   const [minimized, setMinimized] = useState(false);
 
@@ -111,4 +111,4 @@ export function CommentaryTicker({ commentary = [] }) {
       )}
     </section>
   );
-}
+});

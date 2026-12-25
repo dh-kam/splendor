@@ -505,15 +505,15 @@
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.62);
 }
 
-/* Frosted white-ivory top bar (signature Steam Splendor look, sized proportionally to card height) */
+/* Frosted white-ivory top bar (signature Steam Splendor look, sized proportionally with safe fallback) */
 .steam-card-header {
   position: relative;
   z-index: 2;
   flex-shrink: 0;
   width: 100%;
   height: 26%;
-  min-height: clamp(24px, calc(var(--card-h) * 0.26), 44px);
-  padding: 2px clamp(5px, calc(var(--card-h) * 0.045), 8px) 2px clamp(6px, calc(var(--card-h) * 0.05), 9px);
+  min-height: clamp(24px, calc(var(--card-h, 152px) * 0.26), 44px);
+  padding: 2px clamp(5px, calc(var(--card-h, 152px) * 0.045), 8px) 2px clamp(6px, calc(var(--card-h, 152px) * 0.05), 9px);
   background: linear-gradient(180deg, rgba(255, 253, 248, 0.94) 0%, rgba(244, 238, 230, 0.84) 100%);
   border-bottom: 1px solid rgba(255, 255, 255, 0.72);
   display: flex;
@@ -525,10 +525,10 @@
   font-family: var(--font-num);
   font-style: normal;
   font-weight: 700;
-  font-size: clamp(1rem, calc(var(--card-h) * 0.165), 2.15rem);
+  font-size: clamp(1rem, calc(var(--card-h, 152px) * 0.165), 2.15rem);
   line-height: 1;
   color: #ffffff;
-  -webkit-text-stroke: clamp(2px, calc(var(--card-h) * 0.02), 3.6px) #1c101b;
+  -webkit-text-stroke: clamp(2px, calc(var(--card-h, 152px) * 0.02), 3.6px) #1c101b;
   paint-order: stroke fill;
   text-shadow: 0 3px 6px rgba(0, 0, 0, 0.75);
 }
@@ -541,8 +541,8 @@
 }
 
 .steam-card-gem-svg {
-  width: clamp(18px, calc(var(--card-h) * 0.21), 44px);
-  height: clamp(18px, calc(var(--card-h) * 0.21), 44px);
+  width: clamp(18px, calc(var(--card-h, 152px) * 0.21), 44px);
+  height: clamp(18px, calc(var(--card-h, 152px) * 0.21), 44px);
   filter: drop-shadow(0 3px 4px rgba(18, 10, 18, 0.58));
 }
 
@@ -550,24 +550,25 @@
 .steam-card-costs {
   position: relative;
   z-index: 2;
-  padding: clamp(2px, calc(var(--card-h) * 0.022), 5px) clamp(4px, calc(var(--card-h) * 0.036), 7px) clamp(3px, calc(var(--card-h) * 0.032), 6px);
+  padding: clamp(2px, calc(var(--card-h, 152px) * 0.022), 5px) clamp(4px, calc(var(--card-h, 152px) * 0.036), 7px) clamp(3px, calc(var(--card-h, 152px) * 0.032), 6px);
   display: flex;
   flex-direction: column;
-  gap: clamp(1.5px, calc(var(--card-h) * 0.015), 3px);
+  gap: clamp(1.5px, calc(var(--card-h, 152px) * 0.015), 3px);
   align-items: flex-start;
 }
 
 .steam-cost-pip {
-  width: clamp(14px, calc(var(--card-h) * 0.148), 29px);
-  height: clamp(14px, calc(var(--card-h) * 0.148), 29px);
+  min-width: clamp(16px, calc(var(--card-h, 152px) * 0.155), 32px);
+  height: clamp(15px, calc(var(--card-h, 152px) * 0.148), 29px);
+  padding: 0 3px;
   flex-shrink: 0;
   border-radius: 999px;
-  border: clamp(1.2px, calc(var(--card-h) * 0.012), 2px) solid rgba(255, 255, 255, 0.96);
+  border: clamp(1.2px, calc(var(--card-h, 152px) * 0.012), 2px) solid rgba(255, 255, 255, 0.96);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-num);
-  font-size: clamp(0.64rem, calc(var(--card-h) * 0.092), 1.12rem);
+  font-size: clamp(0.62rem, calc(var(--card-h, 152px) * 0.088), 1.06rem);
   font-weight: 700;
   line-height: 1;
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.78);
@@ -575,6 +576,7 @@
 
 /* Compact card variant for Reserved Tray & Modals */
 .steam-dev-card.is-compact {
+  --card-h: 94px;
   width: 68px;
   height: 94px;
   border-radius: 7px;
@@ -604,10 +606,12 @@
 }
 
 .steam-dev-card.is-compact .steam-cost-pip {
-  width: 17px;
+  min-width: 18px;
+  width: auto;
   height: 17px;
-  font-size: 0.68rem;
-  border-width: 1.3px;
+  padding: 0 2px;
+  font-size: 0.64rem;
+  border: 1.3px solid rgba(255, 255, 255, 0.96);
 }
 
 /* Solid Gem Cost / Mini-Card Colors */
@@ -939,8 +943,8 @@
 .steam-chip-magic-ring.tone-gold { --ring-glow: rgba(250, 204, 21, 0.95); border-color: #fef08a; }
 
 @keyframes fx-chip-halo-pulse {
-  0%, 100% { opacity: 0.55; filter: brightness(1); }
-  50% { opacity: 1; filter: brightness(1.3); }
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 
 .steam-chip-pick-badge {
@@ -1107,15 +1111,16 @@
 }
 
 .steam-noble-req {
-  width: 24px;
+  min-width: 24px;
   height: 26px;
+  padding: 0 2px;
   border-radius: 5px;
   border: 1.6px solid #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-num);
-  font-size: 0.96rem;
+  font-size: 0.88rem;
   font-weight: 700;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
 }

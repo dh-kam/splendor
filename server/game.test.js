@@ -354,3 +354,109 @@ test('buyCard deducts actual cost color gems plus gold shortfall, never bonus co
   assert.equal(p1.discounts.black, 3);
 });
 
+test('endTurn awards remaining eligible noble on subsequent non-buy turn (official Splendor rule)', () => {
+  const game = new SplendorGame();
+  game.addPlayer('p1', 'Alice');
+  game.addPlayer('p2', 'Bob');
+  game.start();
+
+  game.nobles = [
+    { id: 'n_a', points: 3, cost: { white: 3, blue: 3 } },
+    { id: 'n_b', points: 3, cost: { white: 3, blue: 3 } },
+  ];
+  game.board[1][0] = { id: 'trigger_card', level: 1, color: 'blue', points: 0, cost: { red: 1 } };
+  const p1 = game.players[0];
+  p1.discounts = { white: 3, blue: 2, green: 0, red: 0, black: 0 };
+  p1.gems = { white: 0, blue: 0, green: 0, red: 1, black: 0, gold: 0 };
+
+  // Turn 1: p1 buys card -> qualifies for BOTH nobles, officially claims only 1 this turn
+  const buy = game.buyCard('p1', 'trigger_card');
+  assert.equal(buy.success, true);
+  assert.equal(p1.nobles.length, 1);
+  assert.equal(game.nobles.length, 1);
+
+  // p2 takes a turn
+  assert.equal(game.takeThreeGems('p2', ['white', 'blue', 'green']).success, true);
+
+  // Turn 2: p1 takes 3 gems (non-buy action) -> remaining eligible noble MUST visit at endTurn!
+  const take = game.takeThreeGems('p1', ['white', 'blue', 'green']);
+  assert.equal(take.success, true);
+  assert.equal(p1.nobles.length, 2);
+  assert.equal(game.nobles.length, 0);
+  assert.equal(take.visitedNobles.length, 1);
+});
+
+test('passTurn unlocks empty-bank + 3-reserve + 0-affordable deadlock and terminates mutual stalemate', () => {
+  const game = new SplendorGame();
+  game.addPlayer('p1', 'Alice');
+  game.addPlayer('p2', 'Bob');
+  game.start();
+
+  // Normal state: passTurn MUST be rejected because legal moves exist
+  assert.equal(game.passTurn('p1').success, false);
+
+  // Construct deadlock: empty non-gold bank, 3 unaffordable reserves each, unaffordable board cards
+  game.gems = { white: 0, blue: 0, green: 0, red: 0, black: 0, gold: 0 };
+  const expensiveCard = (id) => ({ id, level: 3, color: 'blue', points: 5, cost: { white: 7, red: 7 } });
+  for (const tier of [1, 2, 3]) {
+    game.board[tier] = [expensiveCard(`b_${tier}_1`), expensiveCard(`b_${tier}_2`)];
+  }
+  for (const p of game.players) {
+    p.gems = { white: 2, blue: 2, green: 2, red: 2, black: 2, gold: 0 };
+    p.discounts = { white: 0, blue: 0, green: 0, red: 0, black: 0 };
+    p.reserved = [expensiveCard(`${p.id}_r1`), expensiveCard(`${p.id}_r2`), expensiveCard(`${p.id}_r3`)];
+  }
+  game.players[0].points = 6;
+  game.players[1].points = 4;
+
+  // p1 passes cleanly
+  const pass1 = game.passTurn('p1');
+  assert.equal(pass1.success, true);
+  assert.equal(pass1.action.type, 'pass');
+  assert.equal(game.status, 'playing');
+
+  // p2 also passes -> full consecutive stalemate cycle resolves match cleanly to highest PV winner!
+  const pass2 = game.passTurn('p2');
+  assert.equal(pass2.success, true);
+  assert.equal(game.status, 'finished');
+  assert.equal(game.winner.id, 'p1');
+});
+
+test('removePlayer mid-game returns gems to bank, respects final-round victory, and cleans lobby carryover', () => {
+  // Case 1: Removing last player in final round triggers victory instead of granting extra round
+  const g1 = new SplendorGame();
+  g1.addPlayer('p1', 'Winner');
+  g1.addPlayer('p2', 'Mid');
+  g1.addPlayer('p3', 'Last');
+  g1.start();
+  g1.players[0].points = 15;
+  g1.players[2].gems = { white: 2, blue: 1, green: 0, red: 0, black: 0, gold: 1 };
+  const bankWhiteBefore = g1.gems.white;
+  const bankGoldBefore = g1.gems.gold;
+  g1.currentPlayerIndex = 2;
+
+  g1.removePlayer('p3');
+  assert.equal(g1.gems.white, bankWhiteBefore + 2);
+  assert.equal(g1.gems.gold, bankGoldBefore + 1);
+  assert.equal(g1.status, 'finished');
+  assert.equal(g1.winner.id, 'p1');
+
+  // Case 2: Dropping below 2 players resets remaining player state cleanly for next match
+  const g2 = new SplendorGame();
+  g2.addPlayer('a', 'Alice');
+  g2.addPlayer('b', 'Bob');
+  g2.start();
+  g2.players[0].points = 9;
+  g2.players[0].gems.white = 3;
+  g2.players[0].discounts.blue = 2;
+  g2.players[0].autoMode = true;
+
+  g2.removePlayer('b');
+  assert.equal(g2.status, 'lobby');
+  assert.equal(g2.players[0].points, 0);
+  assert.equal(g2.players[0].gems.white, 0);
+  assert.equal(g2.players[0].discounts.blue, 0);
+  assert.equal(g2.players[0].autoMode, false);
+});
+
+

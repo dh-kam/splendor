@@ -15,6 +15,7 @@ export function TvLobbyView({
   playerId,
   onStartPartyGame,
   onLeaveTvToSelector,
+  onResetLocalTable,
 }) {
   const maxSeats = gameState?.maxPlayers || MAX_PARTY_PLAYERS;
 
@@ -30,17 +31,29 @@ export function TvLobbyView({
       <div className="tv-lobby-grid">
         <div className="tv-panel" style={{ alignItems: 'center', textAlign: 'center' }}>
           <h2 className="setup-rule-title" style={{ fontSize: '1.25rem' }}>
-            {activeRoomCode ? `파티 방 · ${activeRoomCode}` : '모바일 참가 QR'}
+            {activeRoomCode
+              ? `파티 방 · ${activeRoomCode}`
+              : isCastReceiver
+                ? 'Chromecast 연결 대기'
+                : '모바일 참가 QR'}
           </h2>
-          <div className="qr-frame">
-            <QRCodeSVG value={partyJoinUrl} size={188} level="M" />
-          </div>
-          <p style={{ fontSize: '0.8rem', color: 'var(--ink-secondary)', margin: 0 }}>
-            스마트폰 카메라로 스캔해 최대 {maxSeats}명까지 함께 참가하세요.
-          </p>
-          <p style={{ fontSize: '0.74rem', color: 'var(--ink-muted)', wordBreak: 'break-all', margin: 0 }}>
-            {partyJoinUrl}
-          </p>
+          {isCastReceiver && !activeRoomCode ? (
+            <p style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)', margin: '12px 0', lineHeight: 1.5 }}>
+              Android 앱에서 파티 방을 만든 뒤 <strong>Chromecast 연결</strong>을 누르면 이 TV 화면이 자동으로 해당 방 보드에 연동됩니다.
+            </p>
+          ) : (
+            <>
+              <div className="qr-frame">
+                <QRCodeSVG value={partyJoinUrl} size={188} level="M" />
+              </div>
+              <p style={{ fontSize: '0.8rem', color: 'var(--ink-secondary)', margin: 0 }}>
+                스마트폰 카메라로 스캔해 최대 {maxSeats}명까지 함께 참가하세요.
+              </p>
+              <p className="selectable-code" style={{ fontSize: '0.74rem', color: 'var(--ink-muted)', wordBreak: 'break-all', margin: 0 }}>
+                {partyJoinUrl}
+              </p>
+            </>
+          )}
         </div>
 
         <div className="tv-panel" style={{ justifyContent: 'space-between' }}>
@@ -59,7 +72,9 @@ export function TvLobbyView({
               <p style={{ color: 'var(--ink-muted)', fontSize: '0.92rem' }}>
                 {activeRoomCode
                   ? `방 코드 ${activeRoomCode}에 연결 중입니다. 호스트 휴대폰에서 친구를 초대해 주세요.`
-                  : '호스트 휴대폰에서 파티 방을 만들거나 QR 코드를 스캔해 입장하세요.'}
+                  : isCastReceiver
+                    ? 'Sender 앱으로부터 방 코드(ATTACH_ROOM)를 기다리는 중입니다...'
+                    : '호스트 휴대폰에서 파티 방을 만들거나 QR 코드를 스캔해 입장하세요.'}
               </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -80,13 +95,16 @@ export function TvLobbyView({
 
           {isCastReceiver ? (
             <p className="tv-cast-wait-note">
-              방장 스마트폰에서 <strong>게임 시작</strong>을 누르면 이 TV 화면이 바로 게임 보드로 전환됩니다.
+              {activeRoomCode
+                ? <>방장 스마트폰에서 <strong>게임 시작</strong>을 누르면 이 TV 화면이 바로 게임 보드로 전환됩니다.</>
+                : 'Android 스마트폰에서 파티 방을 생성하고 Cast 버튼을 눌러주세요.'}
             </p>
           ) : (
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn-gilded-primary"
+                style={{ flex: '1 1 180px' }}
                 disabled={players.length < 2 || Boolean(activeRoomCode && gameState?.hostId !== playerId)}
                 onClick={onStartPartyGame}
               >
@@ -94,6 +112,15 @@ export function TvLobbyView({
                   ? `방장 시작 대기 (${players.length}/${maxSeats})`
                   : `게임 시작 (${players.length}인)`}
               </button>
+              {!activeRoomCode && onResetLocalTable && players.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-gilded-secondary"
+                  onClick={onResetLocalTable}
+                >
+                  대기실 초기화
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-gilded-secondary"

@@ -531,7 +531,91 @@
 }
 
 .replay-noble-slot .steam-noble-tile.is-compact {
-  --noble-size: 62px;
+  --noble-size: 68px;
+}
+
+.replay-noble-slot .steam-noble-tile.is-compact .steam-noble-strip {
+  width: 35%;
+  min-width: 22px;
+  gap: 2px;
+  padding: 2px;
+}
+
+.replay-noble-slot .steam-noble-tile.is-compact .steam-noble-req {
+  min-width: 18px;
+  height: 17px;
+  font-size: 0.6rem;
+  border-width: 1px;
+  border-radius: 3px;
+}
+
+.replay-noble-slot .steam-noble-tile.is-compact .steam-noble-pv {
+  font-size: 1.08rem;
+  right: 4px;
+  bottom: 2px;
+  -webkit-text-stroke: 2px #1c0f1b;
+}
+
+.replay-theater-shell {
+  --card-h: 86px;
+}
+
+.replay-loading-card {
+  max-width: 360px;
+  text-align: center;
+}
+
+.replay-deck-tile {
+  position: relative;
+}
+
+.replay-deck-tile.is-changed {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 12px rgba(242, 207, 122, 0.45);
+}
+
+.replay-deck-delta {
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(154, 42, 42, 0.94);
+  border: 1px solid #fecaca;
+  color: #fff5f5;
+  font-size: 0.64rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.replay-player-reserves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(226, 189, 109, 0.15);
+}
+
+.replay-reserve-label {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.replay-reserve-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(34, 18, 38, 0.92);
+  border: 1px solid rgba(226, 189, 109, 0.34);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #fdecc8;
 }
 
 /* Reconstructed Player Roster Column */

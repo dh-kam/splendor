@@ -1,6 +1,8 @@
 // Pure URL/origin resolution & Android/Chromecast Web Receiver bridge helpers (unit-testable)
 
 export const CAST_NAMESPACE = 'urn:x-cast:com.splendor.guild';
+export const CAST_CAF_SDK_URL =
+  'https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js';
 export const MAX_PARTY_PLAYERS = 4;
 
 /**
@@ -42,6 +44,61 @@ function isLoopbackOrigin(origin) {
   }
 }
 
+function isStaticHostingOrigin(origin) {
+  if (!origin) return false;
+  try {
+    const u = new URL(origin);
+    return u.hostname.toLowerCase().endsWith('.github.io');
+  } catch {
+    return false;
+  }
+}
+
+function isHttpsOrLoopback(origin) {
+  if (!origin) return false;
+  try {
+    const u = new URL(origin);
+    if (u.protocol === 'https:') return true;
+    return isLoopbackOrigin(origin);
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeBasePath(rawBase) {
+  if (typeof rawBase !== 'string') return '/';
+  const trimmed = rawBase.trim();
+  if (!trimmed || trimmed === '/') return '/';
+  const clean = trimmed.replace(/^\/+|\/+$/g, '');
+  if (!clean || /[^a-zA-Z0-9._/-]/.test(clean)) return '/';
+  return `/${clean}/`;
+}
+
+function getDefaultBasePath() {
+  if (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) {
+    return normalizeBasePath(import.meta.env.BASE_URL);
+  }
+  return '/';
+}
+
+/**
+ * Normalizes a public URL that may optionally include a subpath (e.g. https://user.github.io/splendor).
+ * Returns { origin, basePath } with validated scheme/host and safe basePath.
+ */
+export function parseBaseUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return { origin: '', basePath: '' };
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return { origin: '', basePath: '' };
+    return {
+      origin: u.origin,
+      basePath: u.pathname && u.pathname !== '/' ? normalizeBasePath(u.pathname) : '/',
+    };
+  } catch {
+    return { origin: '', basePath: '' };
+  }
+}
+
 function parseAllowedOrigins(rawList) {
   if (Array.isArray(rawList)) {
     return rawList.map(sanitizeHttpOrigin).filter(Boolean);
@@ -67,23 +124,35 @@ export function resolveServerOrigin({
   allowedServerOrigins = typeof import.meta !== 'undefined'
     ? import.meta.env?.VITE_ALLOWED_SERVER_ORIGINS || ''
     : '',
+  staticEnv = typeof import.meta !== 'undefined' ? import.meta.env?.VITE_STATIC_MODE || '' : '',
 } = {}) {
   const fromBridge = sanitizeHttpOrigin(bridgeServerUrl);
   const fromEnv = sanitizeHttpOrigin(envServerUrl);
   const fromWindow = sanitizeHttpOrigin(windowOrigin);
+  const explicitAllowlist = parseAllowedOrigins(allowedServerOrigins);
   const allowSet = new Set([
-    ...parseAllowedOrigins(allowedServerOrigins),
+    ...explicitAllowlist,
     ...(fromBridge ? [fromBridge] : []),
     ...(fromEnv ? [fromEnv] : []),
     ...(fromWindow ? [fromWindow] : []),
   ]);
+  const isStaticHost =
+    String(staticEnv) === '1' ||
+    String(staticEnv).toLowerCase() === 'true' ||
+    isStaticHostingOrigin(fromWindow);
 
   try {
     const params = new URLSearchParams(search || '');
     const fromQuery = sanitizeHttpOrigin(params.get('server') || '');
-    // Prevent open redirection / phishing via ?server= on production domains unless explicitly allowlisted
-    if (fromQuery && (isLoopbackOrigin(fromWindow) || !fromWindow || allowSet.has(fromQuery))) {
-      return fromQuery;
+    // Prevent open redirection / phishing via ?server= on production server domains unless allowlisted.
+    // On static-only hosts (e.g. GitHub Pages) with no explicit allowlist, permit HTTPS or loopback ?server= overrides.
+    if (fromQuery) {
+      if (isLoopbackOrigin(fromWindow) || !fromWindow || allowSet.has(fromQuery)) {
+        return fromQuery;
+      }
+      if (isStaticHost && explicitAllowlist.length === 0 && isHttpsOrLoopback(fromQuery)) {
+        return fromQuery;
+      }
     }
   } catch {
     // Ignore malformed query strings
@@ -108,7 +177,8 @@ export function resolvePublicShareOrigin({
     ? import.meta.env?.VITE_ALLOWED_SERVER_ORIGINS || ''
     : '',
 } = {}) {
-  const cleanPublic = sanitizeHttpOrigin(serverPublicBaseUrl);
+  const parsedPublic = parseBaseUrl(serverPublicBaseUrl);
+  const cleanPublic = parsedPublic.origin;
   const cleanServer = sanitizeHttpOrigin(serverOrigin);
   const cleanWindow = sanitizeHttpOrigin(windowOrigin);
   const allowSet = new Set([
@@ -118,29 +188,47 @@ export function resolvePublicShareOrigin({
   ]);
 
   if (cleanPublic && (isLoopbackOrigin(cleanWindow) || !cleanWindow || allowSet.has(cleanPublic))) {
-    return cleanPublic;
+    return parsedPublic.basePath && parsedPublic.basePath !== '/'
+      ? `${cleanPublic}${parsedPublic.basePath.replace(/\/+$/, '')}`
+      : cleanPublic;
   }
   return cleanServer || cleanWindow || '';
 }
 
 /**
- * Builds the guest phone QR join URL (`/?view=player&room=CODE`).
+ * Builds the guest phone QR join URL (`/?view=player&room=CODE`), preserving any subpath deployment base.
  */
-export function buildPartyJoinUrl(baseOrigin, roomCode) {
-  const origin = sanitizeHttpOrigin(baseOrigin);
+export function buildPartyJoinUrl(baseOrigin, roomCode, basePath = null) {
+  const parsed = parseBaseUrl(baseOrigin);
+  const origin = parsed.origin || sanitizeHttpOrigin(baseOrigin);
+  const effectivePath =
+    basePath !== null
+      ? normalizeBasePath(basePath)
+      : parsed.basePath && parsed.basePath !== '/'
+        ? parsed.basePath
+        : getDefaultBasePath();
   const code = normalizeClientRoomCode(roomCode);
-  if (!origin) return code ? `/?view=player&room=${code}` : '/?view=player';
-  return code ? `${origin}/?view=player&room=${code}` : `${origin}/?view=player`;
+  const query = code ? `?view=player&room=${code}` : '?view=player';
+  if (!origin) return `${effectivePath}${query}`;
+  return `${origin}${effectivePath}${query}`;
 }
 
 /**
- * Builds the Chromecast / TV full-screen board URL (`/?view=tv&room=CODE&cast=1`).
+ * Builds the Chromecast / TV full-screen board URL (`/?view=tv&room=CODE&cast=1`), preserving subpath base.
  */
-export function buildCastReceiverUrl(baseOrigin, roomCode) {
-  const origin = sanitizeHttpOrigin(baseOrigin);
+export function buildCastReceiverUrl(baseOrigin, roomCode, basePath = null) {
+  const parsed = parseBaseUrl(baseOrigin);
+  const origin = parsed.origin || sanitizeHttpOrigin(baseOrigin);
+  const effectivePath =
+    basePath !== null
+      ? normalizeBasePath(basePath)
+      : parsed.basePath && parsed.basePath !== '/'
+        ? parsed.basePath
+        : getDefaultBasePath();
   const code = normalizeClientRoomCode(roomCode);
-  if (!origin) return code ? `/?view=tv&room=${code}&cast=1` : '/?view=tv&cast=1';
-  return code ? `${origin}/?view=tv&room=${code}&cast=1` : `${origin}/?view=tv&cast=1`;
+  const query = code ? `?view=tv&room=${code}&cast=1` : '?view=tv&cast=1';
+  if (!origin) return `${effectivePath}${query}`;
+  return `${origin}${effectivePath}${query}`;
 }
 
 /**
@@ -207,9 +295,12 @@ export function getAndroidBridge() {
       const code = normalizeClientRoomCode(roomCode);
       if (!code) return false;
       try {
+        if (available && typeof native.isCastConnected === 'function' && !native.isCastConnected()) {
+          return false;
+        }
         if (available && typeof native.castRoom === 'function') {
-          native.castRoom(code, tvUrl || '');
-          return true;
+          const result = native.castRoom(code, tvUrl || '');
+          return result !== false;
         }
       } catch {
         // Ignore bridge call error
@@ -217,7 +308,7 @@ export function getAndroidBridge() {
       return false;
     },
     notifyRoomChanged: (roomCode, tvUrl) => {
-      const code = normalizeClientRoomCode(roomCode);
+      const code = roomCode ? normalizeClientRoomCode(roomCode) : '';
       try {
         if (available && typeof native.notifyRoomChanged === 'function') {
           native.notifyRoomChanged(code, tvUrl || '');
@@ -235,16 +326,46 @@ export function getAndroidBridge() {
   };
 }
 
+let cafSdkLoadPromise = null;
+
+function ensureCastCafSdkLoaded() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(false);
+  }
+  if (window.cast?.framework?.CastReceiverContext) {
+    return Promise.resolve(true);
+  }
+  if (cafSdkLoadPromise) return cafSdkLoadPromise;
+  cafSdkLoadPromise = new Promise((resolve) => {
+    const existing = document.querySelector(`script[src="${CAST_CAF_SDK_URL}"]`);
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean(window.cast?.framework?.CastReceiverContext)), { once: true });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = CAST_CAF_SDK_URL;
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.cast?.framework?.CastReceiverContext));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+  return cafSdkLoadPromise;
+}
+
 /**
  * Registers Google Cast Web Receiver (CAF) custom namespace listener + window hook
  * so a Chromecast TV Receiver can attach to a room dynamically when cast from Android.
+ * Dynamically loads the official Google Cast CAF Receiver SDK when running in `?cast=1` mode.
  */
-export function initCastReceiverListener(onAttachRoom) {
+export function initCastReceiverListener(onAttachRoom, { loadSdk = false } = {}) {
   if (typeof window === 'undefined' || typeof onAttachRoom !== 'function') {
     return () => {};
   }
 
+  let disposed = false;
   const handlePayload = (payload) => {
+    if (disposed) return;
     const msg = parseCastMessage(payload);
     if (msg && msg.type === 'ATTACH_ROOM') {
       onAttachRoom(msg.roomCode);
@@ -252,6 +373,7 @@ export function initCastReceiverListener(onAttachRoom) {
   };
 
   window.__SPLENDOR_ATTACH_CAST_ROOM__ = (roomCode) => {
+    if (disposed) return;
     const clean = normalizeClientRoomCode(roomCode);
     if (clean) onAttachRoom(clean);
   };
@@ -261,21 +383,35 @@ export function initCastReceiverListener(onAttachRoom) {
     handlePayload(event?.data);
   };
 
-  try {
-    const caf = window.cast?.framework;
-    if (caf?.CastReceiverContext) {
-      castContext = caf.CastReceiverContext.getInstance();
-      castContext.addCustomMessageListener(CAST_NAMESPACE, castListener);
-      if (typeof castContext.start === 'function' && !window.__SPLENDOR_CAST_STARTED__) {
-        window.__SPLENDOR_CAST_STARTED__ = true;
-        castContext.start({ disableIdleTimeout: true });
+  const attachCafContext = () => {
+    if (disposed || castContext) return false;
+    try {
+      const caf = window.cast?.framework;
+      if (caf?.CastReceiverContext) {
+        castContext = caf.CastReceiverContext.getInstance();
+        castContext.addCustomMessageListener(CAST_NAMESPACE, castListener);
+        if (typeof castContext.start === 'function' && !window.__SPLENDOR_CAST_STARTED__) {
+          window.__SPLENDOR_CAST_STARTED__ = true;
+          castContext.start({ disableIdleTimeout: true });
+        }
+        return true;
       }
+    } catch {
+      // Non-Chromecast browser environment; ignore safely
     }
-  } catch {
-    // Non-Chromecast browser environment; ignore safely
+    return false;
+  };
+
+  if (!attachCafContext() && loadSdk) {
+    ensureCastCafSdkLoaded().then((loaded) => {
+      if (loaded && !disposed) {
+        attachCafContext();
+      }
+    });
   }
 
   return () => {
+    disposed = true;
     delete window.__SPLENDOR_ATTACH_CAST_ROOM__;
     try {
       if (castContext && typeof castContext.removeCustomMessageListener === 'function') {

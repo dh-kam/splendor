@@ -161,9 +161,9 @@
   flex: 1;
 }
 
-/* Party QR Modal */
+/* Party QR Modal (unified above base modals, always below toast at 90) */
 .party-qr-backdrop {
-  z-index: 95;
+  z-index: 52;
   padding: 12px;
 }
 
@@ -504,19 +504,30 @@
    (Strictly additive — preserves Desktop >=1280px & Mobile)
 ========================================================= */
 
-/* 1. Live Omniscient AI Commentary Ribbon */
+/* 1. Live Omniscient AI Commentary Ribbon (stays clear of top audio bar) */
 .commentary-ticker-wrap {
   position: fixed;
   top: 8px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 44;
-  width: min(660px, calc(100vw - 260px));
+  z-index: 33;
+  width: min(580px, calc(100vw - 560px));
   border-radius: 10px;
   background: linear-gradient(180deg, rgba(36, 19, 39, 0.94) 0%, rgba(19, 10, 23, 0.96) 100%);
   border: 1.5px solid rgba(226, 189, 109, 0.56);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62);
   backdrop-filter: blur(8px);
+}
+
+@media (max-width: 1280px) {
+  .commentary-ticker-wrap {
+    top: 44px;
+    width: min(620px, calc(100vw - 24px));
+  }
+
+  .commentary-ticker-minimized {
+    top: 44px;
+  }
 }
 
 .commentary-ticker-wrap.is-tone-hype {
@@ -663,7 +674,7 @@
   top: 8px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 44;
+  z-index: 33;
 }
 
 .commentary-reopen-btn {
@@ -686,10 +697,13 @@
   top: 52px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 42;
+  z-index: 32;
+  max-width: calc(100vw - 24px);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 7px 14px;
   border-radius: 10px;
   background: rgba(28, 14, 32, 0.94);
@@ -821,6 +835,12 @@
   border-color: var(--gold-bright);
   background: rgba(226, 189, 109, 0.22);
   color: #fff8de;
+}
+
+.mcp-type-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
 }
 
 .mcp-seat-name-input {
@@ -1017,7 +1037,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 8px 10px;
   border-radius: 9px;
   background: rgba(16, 8, 20, 0.74);
@@ -1029,6 +1050,7 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
+  flex: 1 1 170px;
 }
 
 .mcp-seat-identity {
@@ -1106,12 +1128,13 @@
 
 .mcp-drawer-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 2px;
 }
 
 .mcp-drawer-actions > button {
-  flex: 1;
+  flex: 1 1 160px;
 }
 
 /* 5. Match Replay & Strategic Analysis Modal */
@@ -1572,7 +1595,17 @@
 
   .commentary-ticker-wrap {
     width: calc(100vw - 16px);
-    top: 4px;
+    top: 44px;
+  }
+
+  .commentary-ticker-minimized {
+    top: 44px;
+  }
+
+  .agent-lobby-strip {
+    top: 44px;
+    padding: 5px 10px;
+    font-size: 0.76rem;
   }
 
   .mcp-builder-row {

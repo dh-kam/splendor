@@ -7,6 +7,7 @@ import {
   playCardBuy,
   playCardDeal,
 } from '../utils/soundFx';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 
 export function SoundThemePopover({
   soundTheme,
@@ -22,8 +23,30 @@ export function SoundThemePopover({
   onClose,
   placement = 'dock',
 }) {
+  const dialogRef = useDialogFocusTrap(true);
   const bgmPct = Math.round((bgmEnabled ? bgmVolume : 0) * 100);
   const sfxPct = Math.round((muted ? 0 : volume) * 100);
+
+  const handleThemeRadioKeyDown = (e, currentIdx) => {
+    if (
+      e.key !== 'ArrowDown' &&
+      e.key !== 'ArrowRight' &&
+      e.key !== 'ArrowUp' &&
+      e.key !== 'ArrowLeft'
+    ) {
+      return;
+    }
+    e.preventDefault();
+    const delta = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+    const nextIdx = (currentIdx + delta + SOUND_THEME_LIST.length) % SOUND_THEME_LIST.length;
+    const nextTheme = SOUND_THEME_LIST[nextIdx];
+    if (nextTheme) {
+      onSelectTheme(nextTheme.id);
+      const group = e.currentTarget.closest('[role="radiogroup"]');
+      const nextBtn = group?.querySelectorAll('[role="radio"]')?.[nextIdx];
+      nextBtn?.focus?.();
+    }
+  };
 
   const audition = (kind) => {
     if (muted) onToggleMute();
@@ -42,6 +65,8 @@ export function SoundThemePopover({
 
   return (
     <aside
+      ref={dialogRef}
+      tabIndex={-1}
       className={`sound-theme-popover is-${placement}`}
       role="dialog"
       aria-label="르네상스 음향 설정"
@@ -144,7 +169,7 @@ export function SoundThemePopover({
           role="radiogroup"
           aria-label="음향 테마 선택"
         >
-          {SOUND_THEME_LIST.map((theme) => {
+          {SOUND_THEME_LIST.map((theme, idx) => {
             const active = soundTheme === theme.id;
             return (
               <button
@@ -152,8 +177,10 @@ export function SoundThemePopover({
                 type="button"
                 role="radio"
                 aria-checked={active}
+                tabIndex={active ? 0 : -1}
                 className={`sound-theme-option ${active ? 'is-active' : ''}`}
                 onClick={() => onSelectTheme(theme.id)}
+                onKeyDown={(e) => handleThemeRadioKeyDown(e, idx)}
               >
                 <span className="sound-theme-text">
                   <span className="sound-theme-name">{theme.name}</span>

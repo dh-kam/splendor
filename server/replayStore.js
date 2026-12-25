@@ -389,18 +389,27 @@ export function finalizeMatchRecord(recorder, room) {
     return a.cards.length - b.cards.length;
   });
 
-  recorder.finalStandings = sorted.map((p, idx) => ({
-    rank: idx + 1,
-    id: p.id,
-    name: p.name,
-    seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
-    agentMeta: p.agentMeta || null,
-    points: p.points,
-    cardCount: p.cards.length,
-    nobleCount: p.nobles.length,
-    discounts: { ...p.discounts },
-    unconvertedReserves: p.reserved.length,
-  }));
+  let prevRank = 1;
+  recorder.finalStandings = sorted.map((p, idx) => {
+    const isTiedWithPrev =
+      idx > 0 &&
+      p.points === sorted[idx - 1].points &&
+      p.cards.length === sorted[idx - 1].cards.length;
+    const rank = isTiedWithPrev ? prevRank : idx + 1;
+    prevRank = rank;
+    return {
+      rank,
+      id: p.id,
+      name: p.name,
+      seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
+      agentMeta: p.agentMeta || null,
+      points: p.points,
+      cardCount: p.cards.length,
+      nobleCount: p.nobles.length,
+      discounts: { ...p.discounts },
+      unconvertedReserves: p.reserved.length,
+    };
+  });
 
   recorder.winner = game.winner
     ? {
@@ -661,7 +670,18 @@ export class ReplayStore {
     this.matchCache = new Map();
     this.publicAnalysisCache = new Map();
     this.indexCache = null;
+    this.indexGeneration = 0;
     this.ensureDir();
+  }
+
+  isWritable() {
+    try {
+      this.ensureDir();
+      fs.accessSync(this.baseDir, fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   setCached(cacheMap, key, value) {
@@ -674,6 +694,7 @@ export class ReplayStore {
   }
 
   invalidateCaches(matchId = null) {
+    this.indexGeneration += 1;
     this.indexCache = null;
     if (matchId) {
       this.matchCache.delete(matchId);
@@ -708,43 +729,47 @@ export class ReplayStore {
     if (!lockPath) return fn();
 
     let lockFd = null;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    let lastErr = null;
+    const maxAttempts = 8;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
         lockFd = fs.openSync(lockPath, 'wx');
         fs.writeSync(lockFd, `${process.pid}:${Date.now()}`);
         break;
       } catch (err) {
         if (err?.code !== 'EEXIST') throw err;
+        lastErr = err;
         try {
           const stat = fs.statSync(lockPath);
           if (Date.now() - stat.mtimeMs > 5000) {
-            fs.unlinkSync(lockPath);
-            continue;
+            try {
+              fs.unlinkSync(lockPath);
+            } catch {
+              // ignore race unlink
+            }
           }
         } catch {
-          continue;
-        }
-        // If another process holds an active fresh lock, fail fast without freezing the event loop
-        if (attempt === 4) {
-          throw new Error('Replay index lock is busy', { cause: err });
+          // lock vanished between openSync and statSync; retry immediately
         }
       }
+    }
+
+    if (lockFd === null) {
+      throw new Error('Replay index lock is busy', { cause: lastErr });
     }
 
     try {
       return fn();
     } finally {
-      if (lockFd !== null) {
-        try {
-          fs.closeSync(lockFd);
-        } catch {
-          // ignore
-        }
-        try {
-          fs.unlinkSync(lockPath);
-        } catch {
-          // ignore
-        }
+      try {
+        fs.closeSync(lockFd);
+      } catch {
+        // ignore
+      }
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        // ignore
       }
     }
   }
@@ -765,8 +790,17 @@ export class ReplayStore {
   writeFileAtomic(targetPath, dataObj) {
     this.ensureDir();
     const tmpPath = `${targetPath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(dataObj, null, 2), 'utf8');
-    fs.renameSync(tmpPath, targetPath);
+    try {
+      fs.writeFileSync(tmpPath, JSON.stringify(dataObj, null, 2), 'utf8');
+      fs.renameSync(tmpPath, targetPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore tmp cleanup failure
+      }
+      throw err;
+    }
   }
 
   saveMatch(replay) {
@@ -778,8 +812,6 @@ export class ReplayStore {
     if (!targetPath) {
       throw new Error('Unsafe replay file path rejected');
     }
-
-    this.writeFileAtomic(targetPath, replay);
 
     const summary = {
       matchId: replay.matchId,
@@ -798,7 +830,10 @@ export class ReplayStore {
       })),
     };
 
+    // Acquire the index lock BEFORE writing the replay file so a lock failure never orphans files on disk
     this.withIndexLock(() => {
+      this.writeFileAtomic(targetPath, replay);
+
       const index = this.readIndex().filter((item) => item.matchId !== replay.matchId);
       index.unshift(summary);
 
@@ -840,21 +875,26 @@ export class ReplayStore {
 
   async listMatchesAsync({ limit = 30, mode = null } = {}) {
     const cleanLimit = Math.min(100, Math.max(1, Number(limit) || 30));
-    if (!this.indexCache) {
+    let items = this.indexCache;
+    if (!items) {
+      const readGen = this.indexGeneration;
       const indexPath = this.getIndexPath();
       if (!indexPath) {
-        this.indexCache = [];
+        items = [];
       } else {
         try {
           const raw = await fs.promises.readFile(indexPath, 'utf8');
           const parsed = JSON.parse(raw);
-          this.indexCache = Array.isArray(parsed) ? parsed : [];
+          items = Array.isArray(parsed) ? parsed : [];
         } catch {
-          this.indexCache = [];
+          items = [];
         }
       }
+      // Only cache if no saveMatch/invalidation happened while the async read was in flight
+      if (this.indexGeneration === readGen) {
+        this.indexCache = items;
+      }
     }
-    let items = this.indexCache;
     if (mode && typeof mode === 'string') {
       items = items.filter((m) => m.mode === mode);
     }

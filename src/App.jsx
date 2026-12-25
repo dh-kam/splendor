@@ -17,7 +17,7 @@ import {
   shouldAcceptStateUpdate,
   shouldPreserveChipSelection,
 } from './utils/stateGuard';
-import { EMPTY_RETURN_SELECTION } from './utils/cardEconomy';
+import { EMPTY_RETURN_SELECTION, canAffordCard } from './utils/cardEconomy';
 import {
   getStoredSessionToken,
   saveStoredSessionToken,
@@ -140,7 +140,8 @@ export default function App() {
   const autoCancelCooldownRef = useRef(false);
   const autoCancelCooldownTimerRef = useRef(null);
   const pendingAutoCancelRef = useRef(false);
-  const lastPauseEmitRef = useRef(null);
+  const inFlightPauseRef = useRef(null);
+  const prevNotifiedRoomRef = useRef('');
   const toastTimerRef = useRef(null);
   const prevStateRef = useRef(null);
   const playerIdRef = useRef(playerId);
@@ -219,25 +220,28 @@ export default function App() {
     };
   }, []);
 
-  // Notify Android WebView host whenever the active party room changes so Chromecast can auto-sync
+  // Notify Android WebView host whenever the active party room changes (including clearing on leave)
   useEffect(() => {
-    if (!activeRoomCode) return;
-    getAndroidBridge().notifyRoomChanged(activeRoomCode, castTvUrl);
+    if (prevNotifiedRoomRef.current === activeRoomCode) return;
+    prevNotifiedRoomRef.current = activeRoomCode;
+    getAndroidBridge().notifyRoomChanged(activeRoomCode, activeRoomCode ? castTvUrl : '');
   }, [activeRoomCode, castTvUrl]);
 
   // Google Cast CAF Receiver listener: switches TV view immediately when Android sends ATTACH_ROOM
   useEffect(() => {
     if (viewMode !== 'tv' && !isCastReceiver) return undefined;
-    return initCastReceiverListener((incomingCode) => {
-      const normalized = normalizeClientRoomCode(incomingCode);
-      if (!normalized) return;
-      pendingExplicitResetRef.current = true;
-      partyRoomCodeRef.current = normalized;
-      setPartyRoomCode(normalized);
-      setJoinRoomInput(normalized);
-      setViewMode('tv');
-      socket.emit('register-tv', { roomCode: normalized });
-    });
+    return initCastReceiverListener(
+      (incomingCode) => {
+        const normalized = normalizeClientRoomCode(incomingCode);
+        if (!normalized) return;
+        pendingExplicitResetRef.current = true;
+        partyRoomCodeRef.current = normalized;
+        setPartyRoomCode(normalized);
+        setJoinRoomInput(normalized);
+        setViewMode('tv');
+      },
+      { loadSdk: isCastReceiver }
+    );
   }, [viewMode, isCastReceiver]);
 
   // Load server-side AI Agent Registry & verification state on mount
@@ -263,8 +267,6 @@ export default function App() {
   // Socket subscriptions + live state-diff tabletop FX trigger
   useEffect(() => {
     const onStateUpdate = (state) => {
-      clearPendingAction();
-
       const prev = prevStateRef.current;
       const expectedRoomId =
         viewModeRef.current === 'sandbox'
@@ -280,6 +282,16 @@ export default function App() {
         allowExplicitReset: pendingExplicitResetRef.current,
       });
       if (!guard.accept) return;
+
+      // Only release pending action lock when authoritative turn/epoch/status actually advanced
+      if (
+        !prev ||
+        prev.turnSequence !== state.turnSequence ||
+        prev.matchEpoch !== state.matchEpoch ||
+        prev.status !== state.status
+      ) {
+        clearPendingAction();
+      }
 
       pendingExplicitResetRef.current = false;
       startingSandboxRef.current = false;
@@ -351,7 +363,7 @@ export default function App() {
     const onSandboxSessionMissing = () => {
       clearPendingAction();
       if (
-        viewModeRef.current !== 'sandbox' ||
+        viewModeRef.current === 'selector' ||
         startingSandboxRef.current ||
         prevStateRef.current?.roomId === 'victory_demo'
       ) {
@@ -360,8 +372,14 @@ export default function App() {
       setSelectedGems([]);
       setReturnSelection({ ...EMPTY_RETURN_SELECTION });
       setInspectCard(null);
+      setShowMcpDrawer(false);
+      setMcpRoomInfo(null);
+      setShowPartyQrModal(false);
+      partyRoomCodeRef.current = '';
+      setPartyRoomCode('');
       setGameState(null);
       prevStateRef.current = null;
+      viewModeRef.current = 'selector';
       setViewMode('selector');
       showToast('대전 세션이 만료되었거나 서버가 새로고침되었습니다. 새 대전을 시작해 주세요.');
     };
@@ -408,10 +426,18 @@ export default function App() {
 
     const onConnect = () => {
       clearPendingAction();
+      inFlightPauseRef.current = null;
       const mode = viewModeRef.current;
       const activePartyCode = partyRoomCodeRef.current;
       if (mode === 'tv') {
-        socket.emit('register-tv', activePartyCode ? { roomCode: activePartyCode } : {});
+        if (activePartyCode) {
+          socket.emit('register-tv', {
+            roomCode: activePartyCode,
+            hostToken: getStoredHostToken(activePartyCode) || undefined,
+          });
+        } else if (!isCastReceiver) {
+          socket.emit('register-tv', {});
+        }
       } else if (mode === 'sandbox') {
         if (prevStateRef.current?.roomId === 'victory_demo') return;
         if (startingSandboxRef.current && pendingSandboxStartPayloadRef.current) {
@@ -441,14 +467,25 @@ export default function App() {
         );
         if (wasJoined) {
           const clean = (playerNameRef.current || '').trim() || '베네치아 상인';
-          socket.emit('join-party-room', {
-            roomCode: activePartyCode,
-            playerId: playerIdRef.current,
-            name: clean,
-            sessionToken: getStoredSessionToken(`party_${activePartyCode}`),
-          });
+          socket.emit(
+            'join-party-room',
+            {
+              roomCode: activePartyCode,
+              playerId: playerIdRef.current,
+              name: clean,
+              sessionToken: getStoredSessionToken(`party_${activePartyCode}`),
+            },
+            (ack) => {
+              if (ack?.ok && pendingAutoCancelRef.current) {
+                socket.emit('cancel-auto-mode', { playerId: playerIdRef.current });
+              }
+            }
+          );
         } else {
-          socket.emit('register-tv', { roomCode: activePartyCode });
+          socket.emit('register-tv', {
+            roomCode: activePartyCode,
+            hostToken: getStoredHostToken(activePartyCode) || undefined,
+          });
         }
       } else if (mode === 'player') {
         const prevPlayers = prevStateRef.current?.players || [];
@@ -456,12 +493,20 @@ export default function App() {
         if (wasJoined) {
           const clean = (playerNameRef.current || '').trim() || '베네치아 상인';
           if (activePartyCode) {
-            socket.emit('join-party-room', {
-              roomCode: activePartyCode,
-              playerId: playerIdRef.current,
-              name: clean,
-              sessionToken: getStoredSessionToken(`party_${activePartyCode}`),
-            });
+            socket.emit(
+              'join-party-room',
+              {
+                roomCode: activePartyCode,
+                playerId: playerIdRef.current,
+                name: clean,
+                sessionToken: getStoredSessionToken(`party_${activePartyCode}`),
+              },
+              (ack) => {
+                if (ack?.ok && pendingAutoCancelRef.current) {
+                  socket.emit('cancel-auto-mode', { playerId: playerIdRef.current });
+                }
+              }
+            );
           } else {
             socket.emit('join-game', {
               playerId: playerIdRef.current,
@@ -535,7 +580,7 @@ export default function App() {
       if (actionPendingTimerRef.current) clearTimeout(actionPendingTimerRef.current);
       if (autoCancelCooldownTimerRef.current) clearTimeout(autoCancelCooldownTimerRef.current);
     };
-  }, [mutedRef, triggerDiffEffects]);
+  }, [isCastReceiver, mutedRef, triggerDiffEffects]);
 
   // Reset page scroll when switching from scrollable setup screen into fixed tabletop view
   useEffect(() => {
@@ -547,7 +592,16 @@ export default function App() {
   // Register room when viewMode changes
   useEffect(() => {
     if (viewMode === 'tv') {
-      socket.emit('register-tv', partyRoomCode ? { roomCode: partyRoomCode } : {});
+      if (partyRoomCode) {
+        socket.emit('register-tv', {
+          roomCode: partyRoomCode,
+          hostToken: getStoredHostToken(partyRoomCode) || undefined,
+        });
+      } else if (!isCastReceiver) {
+        // Chromecast Receiver (`?cast=1`) without a roomCode waits cleanly for ATTACH_ROOM
+        // instead of attaching to the global shared `local-table`.
+        socket.emit('register-tv', {});
+      }
     } else if (viewMode === 'sandbox') {
       if (skipNextRegisterSandboxRef.current || initialRoute.autostart || initialRoute.victoryDemo) {
         skipNextRegisterSandboxRef.current = false;
@@ -559,7 +613,7 @@ export default function App() {
         sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomId}`),
       });
     }
-  }, [viewMode, partyRoomCode, playerId, sandboxRoomId, initialRoute.autostart, initialRoute.victoryDemo]);
+  }, [viewMode, partyRoomCode, isCastReceiver, playerId, sandboxRoomId, initialRoute.autostart, initialRoute.victoryDemo]);
 
   // Launch sandbox match cleanly in this tab's own isolated room
   const launchSandboxGame = (mode = setupTab === 'spec' ? 'spec' : 'pve', count = setupCount) => {
@@ -635,7 +689,14 @@ export default function App() {
   };
 
   // Party Room + Chromecast helpers
+  const STATIC_REMOTE_MSG =
+    '정적(GitHub Pages) 모드에서는 실시간 파티·TV·MCP 멀티를 사용할 수 없습니다. Node.js 서버 실행 또는 ?server=<HTTPS_URL>을 연결해 주세요.';
+
   const handleCreatePartyRoom = () => {
+    if (USE_LOCAL_TRANSPORT) {
+      showToast(STATIC_REMOTE_MSG);
+      return;
+    }
     const cleanName = playerName.trim() || '베네치아 상인';
     safeStorageSet('local', 'splendor_player_name', cleanName);
     clearPendingAction();
@@ -658,6 +719,10 @@ export default function App() {
   };
 
   const handleJoinPartyRoom = (rawCode = joinRoomInput) => {
+    if (USE_LOCAL_TRANSPORT) {
+      showToast(STATIC_REMOTE_MSG);
+      return;
+    }
     const cleanName = playerName.trim() || '베네치아 상인';
     const normalized = normalizeClientRoomCode(rawCode);
     safeStorageSet('local', 'splendor_player_name', cleanName);
@@ -673,26 +738,48 @@ export default function App() {
       setGameState(null);
       prevStateRef.current = null;
       setViewMode('player');
-      socket.emit('join-party-room', {
-        roomCode: normalized,
-        playerId,
-        name: cleanName,
-        sessionToken: getStoredSessionToken(`party_${normalized}`),
-      });
+      socket.emit(
+        'join-party-room',
+        {
+          roomCode: normalized,
+          playerId,
+          name: cleanName,
+          sessionToken: getStoredSessionToken(`party_${normalized}`),
+        },
+        (ack) => {
+          if (ack && ack.ok === false && ack.reason === 'static-mode') {
+            viewModeRef.current = 'selector';
+            setViewMode('selector');
+          }
+        }
+      );
       return;
     }
     partyRoomCodeRef.current = '';
     setPartyRoomCode('');
     setViewMode('player');
-    socket.emit('join-game', {
-      playerId,
-      name: cleanName,
-      isAi: false,
-      sessionToken: getStoredSessionToken('local'),
-    });
+    socket.emit(
+      'join-game',
+      {
+        playerId,
+        name: cleanName,
+        isAi: false,
+        sessionToken: getStoredSessionToken('local'),
+      },
+      (ack) => {
+        if (ack && ack.ok === false && ack.reason === 'static-mode') {
+          viewModeRef.current = 'selector';
+          setViewMode('selector');
+        }
+      }
+    );
   };
 
   const handleOpenTvForRoom = (rawCode = joinRoomInput) => {
+    if (USE_LOCAL_TRANSPORT) {
+      showToast(STATIC_REMOTE_MSG);
+      return;
+    }
     const normalized = normalizeClientRoomCode(rawCode);
     clearPendingAction();
     pendingExplicitResetRef.current = true;
@@ -725,8 +812,16 @@ export default function App() {
 
   const handleCastCurrentRoom = () => {
     if (!activeRoomCode) {
-      androidBridge.openCastPicker();
+      if (androidBridge.openCastPicker()) {
+        showToast('Chromecast 기기 선택 창을 열었습니다.');
+      }
       return;
+    }
+    if (!castConnected) {
+      if (androidBridge.openCastPicker()) {
+        showToast('Chromecast 기기 선택 창을 열었습니다.');
+        return;
+      }
     }
     const sent = androidBridge.castRoom(activeRoomCode, castTvUrl);
     if (sent) {
@@ -736,9 +831,23 @@ export default function App() {
     }
   };
 
+  const handleResetLocalTable = () => {
+    pendingExplicitResetRef.current = true;
+    socket.emit('reset-local-table', { explicitConfirm: true }, (ack) => {
+      if (ack?.ok) {
+        showToast('로컬 테이블을 빈 대기실로 초기화했습니다.');
+      }
+    });
+  };
+
   const handleLeaveParty = () => {
     clearPendingAction();
     if (activeRoomCode) {
+      socket.emit('leave-party-room', {
+        playerId,
+        hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+      });
+    } else if (viewModeRef.current === 'player') {
       socket.emit('leave-party-room', { playerId });
     }
     partyRoomCodeRef.current = '';
@@ -807,6 +916,10 @@ export default function App() {
   };
 
   const handleCreateAgentRoom = () => {
+    if (USE_LOCAL_TRANSPORT) {
+      showToast(STATIC_REMOTE_MSG);
+      return;
+    }
     const cleanName = playerName.trim() || '베네치아 상인';
     safeStorageSet('local', 'splendor_player_name', cleanName);
     clearPendingAction();
@@ -860,13 +973,28 @@ export default function App() {
   };
 
   const handleOpenMcpDrawer = () => {
-    if (activeRoomCode && gameState?.hostId === playerId) {
-      socket.emit('get-room-mcp-info', {
-        roomCode: activeRoomCode,
-        hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
-      });
+    if (!activeRoomCode) {
+      showToast('MCP 접속 정보는 에이전트 대전 방에서만 확인할 수 있습니다.');
+      return;
     }
-    setShowMcpDrawer(true);
+    const hostTok = mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined;
+    if (gameState?.hostId === playerId || hostTok) {
+      socket.emit(
+        'get-room-mcp-info',
+        { roomCode: activeRoomCode, hostToken: hostTok },
+        (ack) => {
+          if (ack?.ok) {
+            setMcpRoomInfo(ack);
+            setShowMcpDrawer(true);
+          } else {
+            showToast('MCP 접속 정보를 불러올 수 없습니다. 방장 권한을 확인해 주세요.');
+          }
+        }
+      );
+      if (mcpRoomInfo) setShowMcpDrawer(true);
+    } else {
+      showToast('방장만 MCP 접속 토큰 정보를 조회할 수 있습니다.');
+    }
   };
 
   const handleOpenReplayArchive = (matchId = null) => {
@@ -920,10 +1048,13 @@ export default function App() {
   useEffect(() => {
     keydownHandlerRef.current = (e) => {
       const tag = e.target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+      // Always allow Escape to dismiss open dialogs/popovers even when an input inside them has focus
       if (e.key === 'Escape') {
-        if (inspectCard) setInspectCard(null);
+        if (inspectCard) {
+          setInspectCard(null);
+          if (viewModeRef.current === 'player') socket.emit('unfocus-card');
+        }
         if (showSoundPanel) setShowSoundPanel(false);
         if (showChronicle) setShowChronicle(false);
         if (showAgentSettings) setShowAgentSettings(false);
@@ -933,6 +1064,9 @@ export default function App() {
         if (confirmExit) setConfirmExit(false);
         return;
       }
+
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
       if (e.key === 'm' || e.key === 'M') {
         setMuted((prev) => !prev);
         return;
@@ -947,6 +1081,9 @@ export default function App() {
         setupTab !== 'mcp' &&
         !showReplayModal &&
         !showAgentSettings &&
+        !showSoundPanel &&
+        !showPartyQrModal &&
+        !showMcpDrawer &&
         tag !== 'BUTTON' &&
         tag !== 'SELECT'
       ) {
@@ -1076,24 +1213,40 @@ export default function App() {
     serverClockOffset,
   ]);
 
-  // Pause/resume server-authoritative turn timer while solo modals/dialogs are open
+  // Pause/resume server-authoritative turn timer while solo modals/dialogs are open (race-safe)
   useEffect(() => {
     if (!isSoloPvePlaying || !humanPlayer) {
-      lastPauseEmitRef.current = null;
+      inFlightPauseRef.current = null;
       return;
     }
     const seq = gameState?.turnSequence ?? 0;
+    const epoch = gameState?.matchEpoch ?? 1;
     const serverPaused = Boolean(gameState?.turnClockPaused);
     const desiredPaused = shouldPauseTurnClock;
 
     if (desiredPaused === serverPaused) {
-      lastPauseEmitRef.current = `${seq}:${desiredPaused ? 1 : 0}`;
+      if (
+        inFlightPauseRef.current &&
+        inFlightPauseRef.current.seq === seq &&
+        inFlightPauseRef.current.epoch === epoch &&
+        inFlightPauseRef.current.paused === serverPaused
+      ) {
+        inFlightPauseRef.current = null;
+      }
       return;
     }
 
-    const emitKey = `${seq}:${desiredPaused ? 1 : 0}`;
-    if (lastPauseEmitRef.current === emitKey) return;
-    lastPauseEmitRef.current = emitKey;
+    if (
+      inFlightPauseRef.current &&
+      inFlightPauseRef.current.seq === seq &&
+      inFlightPauseRef.current.epoch === epoch &&
+      inFlightPauseRef.current.paused === desiredPaused
+    ) {
+      return;
+    }
+
+    const marker = { seq, epoch, paused: desiredPaused };
+    inFlightPauseRef.current = marker;
 
     socket.emit(
       'set-turn-clock-pause',
@@ -1103,15 +1256,16 @@ export default function App() {
         roomId: sandboxRoomIdRef.current,
         sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`),
       },
-      (ack) => {
-        if (!ack?.ok && lastPauseEmitRef.current === emitKey) {
-          lastPauseEmitRef.current = null;
+      () => {
+        if (inFlightPauseRef.current === marker) {
+          inFlightPauseRef.current = null;
         }
       }
     );
   }, [
     isSoloPvePlaying,
     humanPlayer,
+    gameState?.matchEpoch,
     gameState?.turnSequence,
     gameState?.turnClockPaused,
     shouldPauseTurnClock,
@@ -1165,7 +1319,10 @@ export default function App() {
           : undefined,
     };
 
-    const optimisticNowMs = clockNow + serverClockOffset;
+    // Always compute optimistic timestamp from live Date.now() so a paused/stale clockNow never sets a past deadline
+    const freshNow = Date.now();
+    setClockNow(freshNow);
+    const optimisticNowMs = freshNow + serverClockOffset;
     setGameState((prev) => {
       if (!prev || !Array.isArray(prev.players)) return prev;
       const idx = prev.players.findIndex((p) => p.id === targetPlayerId);
@@ -1210,6 +1367,22 @@ export default function App() {
             socket.emit('cancel-auto-mode', cancelPayload);
           }
         }, 120);
+      } else if (partyRoomCodeRef.current) {
+        const code = partyRoomCodeRef.current;
+        socket.emit(
+          'join-party-room',
+          {
+            roomCode: code,
+            playerId: playerIdRef.current,
+            name: (playerNameRef.current || '').trim() || '베네치아 상인',
+            sessionToken: getStoredSessionToken(`party_${code}`),
+          },
+          (joinAck) => {
+            if (joinAck?.ok && pendingAutoCancelRef.current) {
+              socket.emit('cancel-auto-mode', cancelPayload);
+            }
+          }
+        );
       }
     });
 
@@ -1223,6 +1396,16 @@ export default function App() {
     handleCancelAutoMode();
     playCardSelect(muted, card.level || card.tier || 1);
     setInspectCard({ card, fromReserved });
+    if (viewModeRef.current === 'player' && !fromReserved && card.id) {
+      socket.emit('focus-card', { playerId, cardId: card.id });
+    }
+  };
+
+  const handleCloseInspectCard = () => {
+    setInspectCard(null);
+    if (viewModeRef.current === 'player') {
+      socket.emit('unfocus-card', { playerId });
+    }
   };
 
   // Gem selection logic
@@ -1314,6 +1497,27 @@ export default function App() {
     return '서로 다른 보석 3개 또는 같은 보석 2개를 선택하세요';
   })();
 
+  const canPassTurn = (() => {
+    if (!isHumanTurn || !humanPlayer || !gameState) return false;
+    if (availableDistinctGems > 0) return false;
+    const reservedCount = humanPlayer.reserved?.length || 0;
+    const hasBoardOrDeck = [1, 2, 3].some(
+      (t) => (gameState.board?.[t]?.length || 0) > 0 || (gameState.deckCounts?.[t] || 0) > 0
+    );
+    if (reservedCount < 3 && hasBoardOrDeck) return false;
+    const anyAffordableReserved = (humanPlayer.reserved || []).some((c) => canAffordCard(humanPlayer, c));
+    if (anyAffordableReserved) return false;
+    const anyAffordableBoard = [1, 2, 3].some((t) =>
+      (gameState.board?.[t] || []).some((c) => canAffordCard(humanPlayer, c))
+    );
+    return !anyAffordableBoard;
+  })();
+
+  const expectedTurnGuard = {
+    expectedTurnSequence: gameState?.turnSequence,
+    expectedMatchEpoch: gameState?.matchEpoch,
+  };
+
   const handleConfirmGems = () => {
     if (!humanPlayer || !canSubmitGemPick || actionPendingRef.current) return;
     handleCancelAutoMode({ silent: true });
@@ -1321,9 +1525,17 @@ export default function App() {
     recordLocalSfx(lastLocalSfxRef, 'chipCollect');
     playChipCollect(muted, selectedGems);
     if (selectedGems.length === 2 && selectedGems[0] === selectedGems[1]) {
-      socket.emit('take-two-gems', { playerId: humanPlayer.id, color: selectedGems[0] });
+      socket.emit('take-two-gems', {
+        playerId: humanPlayer.id,
+        color: selectedGems[0],
+        ...expectedTurnGuard,
+      });
     } else {
-      socket.emit('take-gems', { playerId: humanPlayer.id, colors: selectedGems });
+      socket.emit('take-gems', {
+        playerId: humanPlayer.id,
+        colors: selectedGems,
+        ...expectedTurnGuard,
+      });
     }
     setSelectedGems([]);
   };
@@ -1334,8 +1546,12 @@ export default function App() {
     beginPendingAction();
     recordLocalSfx(lastLocalSfxRef, 'cardBuy');
     playCardBuy(muted);
-    socket.emit('buy-card', { playerId: humanPlayer.id, cardId: card.id });
-    setInspectCard(null);
+    socket.emit('buy-card', {
+      playerId: humanPlayer.id,
+      cardId: card.id,
+      ...expectedTurnGuard,
+    });
+    handleCloseInspectCard();
     setSelectedGems([]);
   };
 
@@ -1353,8 +1569,20 @@ export default function App() {
       playerId: humanPlayer.id,
       cardId: card ? card.id : null,
       tier: card ? null : tier,
+      ...expectedTurnGuard,
     });
-    setInspectCard(null);
+    handleCloseInspectCard();
+    setSelectedGems([]);
+  };
+
+  const handlePassTurn = () => {
+    if (!humanPlayer || !canPassTurn || actionPendingRef.current) return;
+    handleCancelAutoMode({ silent: true });
+    beginPendingAction();
+    socket.emit('pass-turn', {
+      playerId: humanPlayer.id,
+      ...expectedTurnGuard,
+    });
     setSelectedGems([]);
   };
 
@@ -1391,6 +1619,7 @@ export default function App() {
     socket.emit('return-gems', {
       playerId: humanPlayer.id,
       gemCounts: returnSelection,
+      ...expectedTurnGuard,
     });
     setReturnSelection({ ...EMPTY_RETURN_SELECTION });
   };
@@ -1461,7 +1690,9 @@ export default function App() {
     } else if (viewMode === 'tv') {
       socket.emit('leave-tv');
     } else if (viewMode === 'agent' || partyRoomCodeRef.current) {
-      socket.emit('leave-party-room');
+      socket.emit('leave-party-room', {
+        hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+      });
     }
     partyRoomCodeRef.current = '';
     setPartyRoomCode('');
@@ -1478,7 +1709,9 @@ export default function App() {
       if (viewMode === 'tv') {
         socket.emit('leave-tv');
       } else if (viewMode === 'agent') {
-        socket.emit('leave-party-room');
+        socket.emit('leave-party-room', {
+          hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
+        });
       } else {
         socket.emit('leave-sandbox');
       }
@@ -1560,6 +1793,7 @@ export default function App() {
         playerId={playerId}
         onStartPartyGame={handleStartPartyGame}
         onLeaveTvToSelector={handleLeaveTvToSelector}
+        onResetLocalTable={!activeRoomCode ? handleResetLocalTable : undefined}
       />
     );
   }
@@ -1587,8 +1821,11 @@ export default function App() {
         selectedGems={selectedGems}
         setSelectedGems={setSelectedGems}
         canSubmitGemPick={canSubmitGemPick}
+        gemSelectionHint={gemSelectionHint}
+        canPassTurn={canPassTurn}
         inspectCard={inspectCard}
         setInspectCard={setInspectCard}
+        onCloseInspectCard={handleCloseInspectCard}
         mustReturnGems={mustReturnGems}
         returnSelection={returnSelection}
         selectedReturnTotal={selectedReturnTotal}
@@ -1616,6 +1853,7 @@ export default function App() {
         onConfirmGems={handleConfirmGems}
         onBuyCard={handleBuyCard}
         onReserveCard={handleReserveCard}
+        onPassTurn={handlePassTurn}
         onInspectCard={handleInspectCard}
         onAdjustReturnColor={adjustReturnColor}
         onSubmitGemReturn={handleSubmitGemReturn}
@@ -1658,6 +1896,7 @@ export default function App() {
       setSelectedGems={setSelectedGems}
       canSubmitGemPick={canSubmitGemPick}
       gemSelectionHint={gemSelectionHint}
+      canPassTurn={canPassTurn}
       inspectCard={inspectCard}
       setInspectCard={setInspectCard}
       inspectedPlayerId={inspectedPlayerId}
@@ -1687,11 +1926,13 @@ export default function App() {
       onConfirmGems={handleConfirmGems}
       onBuyCard={handleBuyCard}
       onReserveCard={handleReserveCard}
+      onPassTurn={handlePassTurn}
       onCancelAutoMode={handleCancelAutoMode}
       onAdjustReturnColor={adjustReturnColor}
       onSubmitGemReturn={handleSubmitGemReturn}
       onExplicitRestart={handleExplicitRestart}
       onEndOfGameRestart={handleEndOfGameRestart}
+      onResetLocalTable={viewMode === 'tv' && !activeRoomCode ? handleResetLocalTable : undefined}
       onReturnHomeFromTabletop={handleReturnHomeFromTabletop}
       onReturnHomeFromVictory={handleReturnHomeFromVictory}
       onOpenReplayArchive={handleOpenReplayArchive}

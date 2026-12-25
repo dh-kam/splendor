@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Music, Volume2, VolumeX, SlidersHorizontal, BookOpen, ShieldCheck } from 'lucide-react';
 import { getSoundTheme } from '../utils/soundThemes';
 import { SoundThemePopover } from './SoundThemePopover';
@@ -6,7 +7,7 @@ import { SoundThemePopover } from './SoundThemePopover';
  * Reusable Renaissance audio control bar + theme popover shared across
  * Setup screen, TV lobby, Mobile controller, and Tabletop top bar.
  */
-export function AudioControlStrip({
+export const AudioControlStrip = memo(function AudioControlStrip({
   variant = 'tabletop', // 'setup' | 'tv-lobby' | 'mobile' | 'tabletop'
   audio,
   onOpenReplayArchive,
@@ -261,4 +262,4 @@ export function AudioControlStrip({
       </div>
     </header>
   );
-}
+});

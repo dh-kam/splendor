@@ -72,6 +72,26 @@ test('shouldAcceptStateUpdate rejects cross-room broadcasts and unexpected mid-g
     ),
     { accept: true, reason: null }
   );
+
+  // Higher matchEpoch (mid-game restart initiated by host) is accepted automatically by TV & guest clients
+  assert.deepEqual(
+    shouldAcceptStateUpdate(
+      { ...prev, matchEpoch: 1, turnSequence: 18 },
+      { ...prev, matchEpoch: 2, turnSequence: 1 },
+      { expectedRoomId: 'sandbox:room_a', allowExplicitReset: false }
+    ),
+    { accept: true, reason: 'new-match-epoch' }
+  );
+
+  // Stale lower matchEpoch packet is rejected
+  assert.deepEqual(
+    shouldAcceptStateUpdate(
+      { ...prev, matchEpoch: 2, turnSequence: 2 },
+      { ...prev, matchEpoch: 1, turnSequence: 19 },
+      { expectedRoomId: 'sandbox:room_a', allowExplicitReset: false }
+    ),
+    { accept: false, reason: 'stale-match-epoch' }
+  );
 });
 
 test('shouldPreserveChipSelection keeps picked chips active on same turn and clears on turn advance', () => {

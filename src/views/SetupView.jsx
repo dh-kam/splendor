@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   Plus,
   Compass,
@@ -19,9 +19,12 @@ import { SetupPortraitCard } from '../components/SetupPortraitCard';
 import { SetupRenaissanceBackdrop } from '../components/SetupRenaissanceBackdrop';
 import { AudioControlStrip } from '../components/AudioControlStrip';
 import { ReplayModal } from '../components/ReplayModal';
-import { AgentSettingsModal } from '../components/AgentSettingsModal';
 import { PORTRAITS, pub } from '../utils/gemMeta';
 import { MAX_PARTY_PLAYERS, sanitizeRoomCodeInput } from '../utils/castBridge';
+
+const LazyAgentSettingsModal = lazy(() =>
+  import('../components/AgentSettingsModal').then((m) => ({ default: m.AgentSettingsModal }))
+);
 
 const SETUP_SPEC_SEATS = [
   {
@@ -210,9 +213,19 @@ export function SetupView({
       <AudioControlStrip
         variant="setup"
         audio={audio}
-        onOpenAgentSettings={staticMode ? undefined : () => setShowAgentSettings(true)}
+        onOpenAgentSettings={
+          staticMode
+            ? undefined
+            : () => {
+                audio.setShowSoundPanel(false);
+                setShowAgentSettings(true);
+              }
+        }
         verifiedGeminiCount={staticMode ? 0 : verifiedGeminiProfiles.length}
-        onOpenReplayArchive={onOpenReplayArchive}
+        onOpenReplayArchive={(mid) => {
+          audio.setShowSoundPanel(false);
+          onOpenReplayArchive(mid);
+        }}
       />
 
       <div className="setup-top-bar">
@@ -260,6 +273,12 @@ export function SetupView({
 
       {setupTab === 'local' ? (
         <section className="local-multi-grid">
+          {staticMode && (
+            <div className="setup-static-banner" role="status" data-testid="static-mode-banner">
+              정적 호스팅(GitHub Pages) 모드에서는 솔로 대전·AI 관전·브라우저 기보 복기만 즉시 이용할 수 있습니다.
+              TV·모바일 파티 방을 열려면 백엔드 서버 URL을 <code>?server=https://...</code> 쿼리로 연결해 주세요.
+            </div>
+          )}
           <div className="local-mode-card">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div className="local-card-icon-row">
@@ -339,6 +358,12 @@ export function SetupView({
           aria-label="MCP AI 에이전트 혼합 대국 설정"
           data-testid="mcp-setup-panel"
         >
+          {staticMode && (
+            <div className="setup-static-banner" role="status" data-testid="static-mode-banner">
+              정적 호스팅(GitHub Pages) 모드에서는 실시간 <code>/mcp</code> 에이전트 방을 생성할 수 없습니다.
+              실시간 Node 서버(<code>?server=https://...</code>)에 연결하면 MCP·Gemini 대전이 활성화됩니다.
+            </div>
+          )}
           <div className="local-mode-card mcp-setup-card">
             <div className="mcp-setup-card-head">
               <div className="local-card-icon-row">
@@ -368,6 +393,7 @@ export function SetupView({
                           key={id}
                           type="button"
                           className={`mcp-type-btn ${seat.seatType === id ? 'is-active' : ''}`}
+                          aria-pressed={seat.seatType === id}
                           disabled={disabledGemini}
                           title={disabledGemini ? '상단 [AI 설정]에서 Gemini 동작 검증 후 선택 가능' : label}
                           onClick={() => onUpdateAgentSeat(idx, { seatType: id })}
@@ -426,6 +452,12 @@ export function SetupView({
               ))}
             </div>
 
+            {!staticMode && !hasVerifiedGemini && (
+              <p className="mcp-gemini-hint" role="note">
+                Gemini AI 좌석을 선택하려면 상단 <strong>[AI 설정]</strong>에서 서버 Gemini 키 동작 검증을 먼저 완료해 주세요.
+              </p>
+            )}
+
             {agentSeats.length < 4 && (
               <button
                 type="button"
@@ -465,6 +497,7 @@ export function SetupView({
                     key={opt.ms}
                     type="button"
                     className={`mcp-type-btn ${agentTimeoutMs === opt.ms ? 'is-active' : ''}`}
+                    aria-pressed={agentTimeoutMs === opt.ms}
                     onClick={() => setAgentTimeoutMs(opt.ms)}
                   >
                     {opt.label}
@@ -628,12 +661,14 @@ export function SetupView({
       )}
 
       {!staticMode && showAgentSettings && (
-        <AgentSettingsModal
-          apiOrigin={serverOrigin}
-          registry={agentRegistry}
-          onRegistryUpdated={onRegistryUpdated}
-          onClose={() => setShowAgentSettings(false)}
-        />
+        <Suspense fallback={null}>
+          <LazyAgentSettingsModal
+            apiOrigin={serverOrigin}
+            registry={agentRegistry}
+            onRegistryUpdated={onRegistryUpdated}
+            onClose={() => setShowAgentSettings(false)}
+          />
+        </Suspense>
       )}
     </main>
   );

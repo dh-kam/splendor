@@ -157,3 +157,54 @@ test('getAndroidBridge().notifyRoomChanged invokes documented notifyRoomChanged 
     else globalThis.window = prevWindow;
   }
 });
+
+test('subpath basePath, GitHub Pages ?server= override, and castRoom disconnected guard work cleanly', () => {
+  // 1. Subpath URL generation for GitHub Pages / Ingress subpath deployments
+  assert.equal(
+    buildPartyJoinUrl('https://user.github.io', 'ab12cd', '/splendor/'),
+    'https://user.github.io/splendor/?view=player&room=AB12CD'
+  );
+  assert.equal(
+    buildCastReceiverUrl('https://user.github.io/splendor/', 'ab12cd'),
+    'https://user.github.io/splendor/?view=tv&room=AB12CD&cast=1'
+  );
+
+  // 2. GitHub Pages static host accepts HTTPS ?server= override without leaving transport broken
+  assert.equal(
+    resolveServerOrigin({
+      search: '?server=https://api.my-splendor.example/',
+      windowOrigin: 'https://dh-kam.github.io',
+    }),
+    'https://api.my-splendor.example'
+  );
+  // HTTP non-loopback ?server= still blocked on static host
+  assert.equal(
+    resolveServerOrigin({
+      search: '?server=http://insecure.evil.example',
+      windowOrigin: 'https://dh-kam.github.io',
+    }),
+    'https://dh-kam.github.io'
+  );
+
+  // 3. Android bridge castRoom() returns false when disconnected so UI opens Cast picker instead of faking success
+  const prevWindow = globalThis.window;
+  try {
+    let castCalled = false;
+    globalThis.window = {
+      SplendorAndroid: {
+        isCastConnected: () => false,
+        castRoom: () => {
+          castCalled = true;
+        },
+        openCastPicker: () => true,
+      },
+    };
+    const bridge = getAndroidBridge();
+    assert.equal(bridge.isCastConnected(), false);
+    assert.equal(bridge.castRoom('AB12CD', 'https://ex.com/?view=tv&room=AB12CD&cast=1'), false);
+    assert.equal(castCalled, false);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});

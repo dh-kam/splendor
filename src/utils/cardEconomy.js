@@ -39,10 +39,11 @@ export function canAffordCard(player, card) {
 
 export function resolveLiveInspectCard(gameState, player, inspectCard) {
   const fallback = inspectCard?.card || null;
-  if (!fallback || !fallback.id) return fallback;
+  if (!fallback || !fallback.id) return null;
   if (inspectCard.fromReserved) {
-    const liveReserved = (player?.reserved || []).find((c) => c && c.id === fallback.id);
-    return liveReserved || fallback;
+    if (!Array.isArray(player?.reserved)) return null;
+    const liveReserved = player.reserved.find((c) => c && c.id === fallback.id);
+    return liveReserved || null;
   }
   const board = gameState?.board;
   if (board) {
@@ -50,6 +51,7 @@ export function resolveLiveInspectCard(gameState, player, inspectCard) {
       const liveBoardCard = (board[tier] || []).find((c) => c && c.id === fallback.id);
       if (liveBoardCard) return liveBoardCard;
     }
+    return null;
   }
   return fallback;
 }

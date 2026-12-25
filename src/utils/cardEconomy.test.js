@@ -147,5 +147,21 @@ test('resolveLiveInspectCard returns authoritative live reserved or board card b
     fromReserved: false,
   });
   assert.deepEqual(resolvedBoard.cost, { green: 3 });
+
+  // Removed board card or already-bought reserved card must return null (no ghost modal!)
+  assert.equal(
+    resolveLiveInspectCard(gameState, player, {
+      card: { id: 'removed_card', level: 1, color: 'red', points: 0, cost: { red: 3 } },
+      fromReserved: false,
+    }),
+    null
+  );
+  assert.equal(
+    resolveLiveInspectCard(gameState, player, {
+      card: { id: 'already_bought_res', level: 2, color: 'blue', points: 2, cost: { blue: 5 } },
+      fromReserved: true,
+    }),
+    null
+  );
 });
 

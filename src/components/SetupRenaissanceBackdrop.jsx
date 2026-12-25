@@ -13,6 +13,15 @@ const RENAISSANCE_SCENES = [
 
 const VIDEO_SRC = `${import.meta.env.BASE_URL}videos/renaissance_title_bg.mp4?v=2`;
 
+function shouldEnableAmbientVideo() {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  if (navigator.connection?.saveData) return false;
+  // Avoid heavy 9.5MB H.264 stream on narrow mobile viewports (Ken Burns WebP reel runs smoothly)
+  if ((window.innerWidth || 0) <= 760) return false;
+  return true;
+}
+
 /**
  * Full-bleed Renaissance cinematic background reel for the start / title screen.
  * Plays the seamlessly looping H.264 panoramic video when decoded by the browser,
@@ -22,20 +31,12 @@ const VIDEO_SRC = `${import.meta.env.BASE_URL}videos/renaissance_title_bg.mp4?v=
 export const SetupRenaissanceBackdrop = memo(function SetupRenaissanceBackdrop() {
   const videoRef = useRef(null);
   const [videoPlaying, setVideoPlaying] = useState(false);
+  const [allowVideo] = useState(() => shouldEnableAmbientVideo());
 
   useEffect(() => {
+    if (!allowVideo) return undefined;
     const vid = videoRef.current;
     if (!vid) return undefined;
-
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (reducedMotion) {
-      vid.pause();
-      return undefined;
-    }
 
     vid.muted = true;
     vid.defaultMuted = true;
@@ -44,6 +45,8 @@ export const SetupRenaissanceBackdrop = memo(function SetupRenaissanceBackdrop()
     const markPlaying = () => {
       if (vid.readyState >= 2 && !vid.paused) {
         setVideoPlaying(true);
+        // Stop listening to 4Hz timeupdate once playback is confirmed
+        vid.removeEventListener('timeupdate', markPlaying);
       }
     };
 
@@ -66,8 +69,15 @@ export const SetupRenaissanceBackdrop = memo(function SetupRenaissanceBackdrop()
       vid.removeEventListener('playing', markPlaying);
       vid.removeEventListener('timeupdate', markPlaying);
       vid.removeEventListener('error', handleError);
+      try {
+        vid.pause();
+        vid.removeAttribute('src');
+        vid.load();
+      } catch {
+        // Ignore teardown errors on synthetic DOMs
+      }
     };
-  }, []);
+  }, [allowVideo]);
 
   return (
     <div
@@ -76,34 +86,38 @@ export const SetupRenaissanceBackdrop = memo(function SetupRenaissanceBackdrop()
       data-renaissance-backdrop="true"
       data-video-active={videoPlaying ? 'true' : 'false'}
     >
-      {/* Layer 0: Smooth Ken Burns Renaissance Oil-Painting Reel (instant paint + non-H.264 fallback) */}
-      <div className="setup-renaissance-reel">
-        {RENAISSANCE_SCENES.map((scene, index) => (
-          <img
-            key={scene.id}
-            src={scene.src}
-            alt=""
-            referrerPolicy="no-referrer"
-            className={`setup-renaissance-slide is-slot-${index} is-${scene.motion}`}
-            loading={index === 0 ? 'eager' : 'lazy'}
-            decoding="async"
-          />
-        ))}
-      </div>
+      {/* Layer 0: Smooth Ken Burns Renaissance Oil-Painting Reel (unmounted/paused once video is active) */}
+      {!videoPlaying && (
+        <div className="setup-renaissance-reel">
+          {RENAISSANCE_SCENES.map((scene, index) => (
+            <img
+              key={scene.id}
+              src={scene.src}
+              alt=""
+              referrerPolicy="no-referrer"
+              className={`setup-renaissance-slide is-slot-${index} is-${scene.motion}`}
+              loading={index === 0 ? 'eager' : 'lazy'}
+              decoding="async"
+            />
+          ))}
+        </div>
+      )}
 
-      {/* Layer 1: Seamlessly Looping Renaissance Panorama MP4 */}
-      <video
-        ref={videoRef}
-        className={`setup-renaissance-video ${videoPlaying ? 'is-visible' : ''}`}
-        src={VIDEO_SRC}
-        poster={veniceImg}
-        autoPlay
-        loop
-        muted
-        playsInline
-        preload="auto"
-        tabIndex={-1}
-      />
+      {/* Layer 1: Seamlessly Looping Renaissance Panorama MP4 (gated for mobile/data-saver/reduced-motion) */}
+      {allowVideo && (
+        <video
+          ref={videoRef}
+          className={`setup-renaissance-video ${videoPlaying ? 'is-visible' : ''}`}
+          src={VIDEO_SRC}
+          poster={veniceImg}
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="metadata"
+          tabIndex={-1}
+        />
+      )}
 
       {/* Layer 2: Warm Candlelight Wash & Deep Velvet Vignette Scrim (preserves >= 4.5:1 UI legibility) */}
       <div className="setup-renaissance-grade" />

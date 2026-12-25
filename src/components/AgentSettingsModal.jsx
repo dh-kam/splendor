@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   X,
 } from 'lucide-react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 
 const PERSONA_LABELS = {
   balanced: '균형 전략가',
@@ -39,6 +40,7 @@ export function AgentSettingsModal({
   const [newPersona, setNewPersona] = useState('balanced');
   const [newDirective, setNewDirective] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const dialogRef = useDialogFocusTrap(true);
 
   const base = apiOrigin ? apiOrigin.replace(/\/+$/, '') : '';
   const profiles = registry?.profiles || [];
@@ -206,7 +208,7 @@ export function AgentSettingsModal({
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="steam-modal-card agent-settings-shell" data-testid="agent-settings-modal">
+      <div ref={dialogRef} tabIndex={-1} className="steam-modal-card agent-settings-shell" data-testid="agent-settings-modal">
         <div className="modal-header-row agent-settings-header">
           <div className="agent-settings-title-group">
             <ShieldCheck size={20} color="#e2bd6d" aria-hidden="true" />

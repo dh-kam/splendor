@@ -12,6 +12,7 @@ import {
   Code2,
   Sparkles,
 } from 'lucide-react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 
 function maskToken(token) {
   if (!token || token.length < 12) return '••••••••';
@@ -39,6 +40,7 @@ export function McpConnectDrawer({
   const [copiedKey, setCopiedKey] = useState(null);
   const [showSnippet, setShowSnippet] = useState(false);
   const copyTimerRef = useRef(null);
+  const dialogRef = useDialogFocusTrap(Boolean(mcpInfo));
 
   useEffect(() => {
     return () => {
@@ -65,41 +67,58 @@ export function McpConnectDrawer({
 
   const copyText = async (key, value) => {
     if (!value) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      scheduleResetCopied(key);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      }
     } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== 'undefined') {
       // Clipboard fallback for non-secure contexts
       const textarea = document.createElement('textarea');
       textarea.value = value;
+      textarea.setAttribute('readonly', '');
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
       document.body.appendChild(textarea);
       textarea.select();
       try {
-        document.execCommand('copy');
-        setCopiedKey(key);
-        scheduleResetCopied(key);
+        copied = Boolean(document.execCommand?.('copy'));
+      } catch {
+        copied = false;
       } finally {
         document.body.removeChild(textarea);
       }
     }
+    if (copied) {
+      setCopiedKey(key);
+      scheduleResetCopied(key);
+    }
   };
 
   // Merge live player connection state from gameState.players with host seat tokens
-  const mergedSeats = (mcpInfo.seats || []).map((seat) => {
-    const live = players.find((p) => p.id === seat.playerId);
+  const mergedSeats = (mcpInfo.seats || []).map((seat, idx) => {
+    const live = seat.playerId ? players.find((p) => p.id === seat.playerId) : null;
+    const isOpenSlot = Boolean(seat.openSlot && !live);
     return {
       ...seat,
+      key: seat.playerId || `open-${seat.seatIndex ?? idx}`,
       name: live?.name || seat.name,
-      connected:
-        seat.seatType === 'mcp-agent'
+      openSlot: isOpenSlot,
+      connected: isOpenSlot
+        ? false
+        : seat.seatType === 'mcp-agent'
           ? Boolean(live?.agentMeta?.connected || seat.connected)
           : true,
       agentMeta: live?.agentMeta || seat.agentMeta || null,
     };
   });
+  const seatedCount = mergedSeats.filter((s) => !s.openSlot).length;
+  const openHumanCount = mergedSeats.filter((s) => s.openSlot).length;
+  const canStartMatch = seatedCount >= 2;
 
   // Keep live tokens masked in the visible JSON snippet to prevent accidental leaks during screen-sharing
   const sampleConfigJson = JSON.stringify(
@@ -129,7 +148,7 @@ export function McpConnectDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="steam-modal-card mcp-connect-modal">
+      <div ref={dialogRef} tabIndex={-1} className="steam-modal-card mcp-connect-modal">
         <div className="modal-header-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Bot size={20} color="#e2bd6d" aria-hidden="true" />
@@ -187,7 +206,7 @@ export function McpConnectDrawer({
               const isGemini = seat.seatType === 'gemini-agent';
               const isAi = seat.seatType === 'builtin-ai';
               return (
-                <div key={seat.playerId} className="mcp-seat-row" data-mcp-seat={seat.playerId}>
+                <div key={seat.key} className="mcp-seat-row" data-mcp-seat={seat.playerId || seat.key}>
                   <div className="mcp-seat-left">
                     <span className="mcp-seat-idx numeric">{seat.seatIndex + 1}</span>
                     <div className="mcp-seat-identity">
@@ -204,15 +223,17 @@ export function McpConnectDrawer({
                         {seat.name}
                       </span>
                       <span className="mcp-seat-sub">
-                        {isMcp
-                          ? seat.connected
-                            ? `연결 완료${seat.agentMeta?.model ? ` · ${seat.agentMeta.model}` : ''}`
-                            : 'MCP 에이전트 접속 대기 중 (join_seat)'
-                          : isGemini
-                            ? `Gemini AI 서버 연동${seat.agentMeta?.model ? ` · ${seat.agentMeta.model}` : ''}`
-                            : isAi
-                              ? '내장 휴리스틱 AI (자동 진행)'
-                              : '플레이어 좌석'}
+                        {seat.openSlot
+                          ? `방 코드 ${mcpInfo.roomCode}로 모바일/웹 친구 참가 대기 중`
+                          : isMcp
+                            ? seat.connected
+                              ? `연결 완료${seat.agentMeta?.model ? ` · ${seat.agentMeta.model}` : ''}`
+                              : 'MCP 에이전트 접속 대기 중 (join_seat)'
+                            : isGemini
+                              ? `Gemini AI 서버 연동${seat.agentMeta?.model ? ` · ${seat.agentMeta.model}` : ''}`
+                              : isAi
+                                ? '내장 휴리스틱 AI (자동 진행)'
+                                : '플레이어 좌석'}
                       </span>
                     </div>
                   </div>
@@ -231,6 +252,15 @@ export function McpConnectDrawer({
                           <span>{copiedKey === seatKey ? '복사됨' : '토큰 복사'}</span>
                         </button>
                       </>
+                    ) : seat.openSlot ? (
+                      <button
+                        type="button"
+                        className="mcp-copy-btn is-sm"
+                        onClick={() => copyText(seat.key, `${baseOrigin.replace(/\/+$/, '')}/?view=player&room=${encodeURIComponent(mcpInfo.roomCode || '')}`)}
+                      >
+                        {copiedKey === seat.key ? <Check size={13} /> : <Copy size={13} />}
+                        <span>{copiedKey === seat.key ? '복사됨' : '초대 링크 복사'}</span>
+                      </button>
                     ) : (
                       <span className="mcp-seat-no-token">토큰 불필요</span>
                     )}
@@ -300,13 +330,25 @@ export function McpConnectDrawer({
               type="button"
               className="btn-gilded-primary"
               data-testid="mcp-start-match-btn"
+              disabled={!canStartMatch}
+              title={
+                !canStartMatch
+                  ? '게임을 시작하려면 최소 2명의 참가자가 필요합니다.'
+                  : openHumanCount > 0
+                    ? `초대 대기 좌석 ${openHumanCount}자리가 남아 있습니다. 지금 시작하면 현재 착석 인원으로 진행됩니다.`
+                    : undefined
+              }
               onClick={() => {
                 onStartMatch();
                 onClose();
               }}
             >
               <Play size={16} aria-hidden="true" />
-              대전 시작 ({mergedSeats.length}인)
+              {canStartMatch
+                ? openHumanCount > 0
+                  ? `현재 인원으로 시작 (${seatedCount}/${mergedSeats.length}인)`
+                  : `대전 시작 (${seatedCount}인)`
+                : `참가자 대기 중 (${seatedCount}/2인 필요)`}
             </button>
           )}
           <button type="button" className="btn-gilded-secondary" onClick={onClose}>

@@ -234,3 +234,41 @@ test('ReplayStore async methods cache reads and sanitizeReplayForPublic anonymiz
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('finalizeMatchRecord assigns tied rank 1 to co-winners and ReplayStore invalidates list cache on saveMatch', async () => {
+  const base = makeTempDir();
+  try {
+    const store = new ReplayStore(base);
+    const game = new SplendorGame();
+    game.addPlayer('p1', 'CoWin A');
+    game.addPlayer('p2', 'CoWin B');
+    game.addPlayer('p3', 'RunnerUp');
+    game.start();
+    game.players[0].points = 15;
+    game.players[1].points = 15;
+    game.players[2].points = 12;
+    game.status = 'finished';
+    game.winner = game.players[0];
+    game.winners = [game.players[0], game.players[1]];
+
+    const room = { id: 'tie_room', roomCode: 'TIE1', kind: 'party', mode: 'agent', game, commentary: [] };
+    const rec = createMatchRecorder(room);
+    finalizeMatchRecord(rec, room);
+
+    assert.equal(rec.finalStandings[0].rank, 1);
+    assert.equal(rec.finalStandings[1].rank, 1);
+    assert.equal(rec.finalStandings[2].rank, 3);
+    assert.equal(rec.winners.length, 2);
+
+    // Ensure listMatchesAsync followed by saveMatch never serves stale cache
+    const emptyList = await store.listMatchesAsync();
+    assert.equal(emptyList.length, 0);
+    store.saveMatch(rec);
+    const afterSave = await store.listMatchesAsync();
+    assert.equal(afterSave.length, 1);
+    assert.equal(afterSave[0].matchId, rec.matchId);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+

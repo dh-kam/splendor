@@ -28,6 +28,24 @@ export function diffGameStates(prev, next) {
   if (!prev || !next || prev.status !== 'playing' || next.status === 'lobby') {
     return events;
   }
+  // Bail out cleanly on match restart / room switch so fresh boards never trigger a spurious FX storm
+  if (prev.roomId && next.roomId && prev.roomId !== next.roomId) {
+    return events;
+  }
+  if (
+    typeof prev.matchEpoch === 'number' &&
+    typeof next.matchEpoch === 'number' &&
+    prev.matchEpoch !== next.matchEpoch
+  ) {
+    return events;
+  }
+  if (
+    typeof prev.turnSequence === 'number' &&
+    typeof next.turnSequence === 'number' &&
+    next.turnSequence < prev.turnSequence
+  ) {
+    return events;
+  }
 
   const prevPlayersById = new Map((prev.players || []).map((p) => [p.id, p]));
   const nextPlayersById = new Map((next.players || []).map((p) => [p.id, p]));

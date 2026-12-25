@@ -1,12 +1,19 @@
-import { QrCode, Cast, Users, Sparkles, Play } from 'lucide-react';
-import { SplendorEmblem, DevelopmentCard, GemChip } from '../components/SplendorVisuals';
+import { useState, lazy, Suspense } from 'react';
+import { QrCode, Cast, Users, Sparkles, Play, Bookmark, LogOut, SkipForward, Crown } from 'lucide-react';
+import { SplendorEmblem, DevelopmentCard, GemChip, NobleTile, FacetedGemSvg } from '../components/SplendorVisuals';
 import { AudioControlStrip } from '../components/AudioControlStrip';
 import { CardActionModal } from '../components/CardActionModal';
 import { ExcessGemReturnModal } from '../components/ExcessGemReturnModal';
-import { PartyQrModal } from '../components/PartyQrModal';
-import { VictoryModal } from '../components/VictoryModal';
 import { ReplayModal } from '../components/ReplayModal';
-import { GEM_COLORS } from '../utils/gemMeta';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
+import { GEM_COLORS, ALL_GEM_COLORS, GEM_META } from '../utils/gemMeta';
+
+const LazyPartyQrModal = lazy(() =>
+  import('../components/PartyQrModal').then((m) => ({ default: m.PartyQrModal }))
+);
+const LazyVictoryModal = lazy(() =>
+  import('../components/VictoryModal').then((m) => ({ default: m.VictoryModal }))
+);
 import { canAffordCard, resolveLiveInspectCard } from '../utils/cardEconomy';
 import {
   MAX_PARTY_PLAYERS,
@@ -32,8 +39,11 @@ export function MobileControllerView({
   selectedGems,
   setSelectedGems,
   canSubmitGemPick,
+  gemSelectionHint = '',
+  canPassTurn = false,
   inspectCard,
   setInspectCard,
+  onCloseInspectCard,
   mustReturnGems,
   returnSelection,
   selectedReturnTotal,
@@ -61,6 +71,7 @@ export function MobileControllerView({
   onConfirmGems,
   onBuyCard,
   onReserveCard,
+  onPassTurn,
   onInspectCard,
   onAdjustReturnColor,
   onSubmitGemReturn,
@@ -68,7 +79,16 @@ export function MobileControllerView({
   onOpenReplayArchive,
   onCloseReplayModal,
 }) {
+  const [confirmMobileLeave, setConfirmMobileLeave] = useState(false);
+  const leaveDialogRef = useDialogFocusTrap(confirmMobileLeave);
   const joinedMe = players.find((p) => p.id === playerId);
+  const myTotalGems = joinedMe
+    ? ALL_GEM_COLORS.reduce((sum, c) => sum + (Number(joinedMe.gems?.[c]) || 0), 0)
+    : 0;
+  const closeCardModal = () => {
+    if (onCloseInspectCard) onCloseInspectCard();
+    else setInspectCard(null);
+  };
   const isPartyHost = Boolean(gameState?.hostId && gameState.hostId === playerId);
   const maxSeats = gameState?.maxPlayers || MAX_PARTY_PLAYERS;
   const remainingSeats = Math.max(0, maxSeats - players.length);
@@ -188,8 +208,8 @@ export function MobileControllerView({
                     ? `AUTO 모드 · ${turnRemainingSec ?? 10}초 후 자동 선택 (터치 시 해제)`
                     : 'AUTO 모드 활성화 (터치 시 해제)'
                   : mobileIsMyTurn
-                    ? '당신의 턴입니다'
-                    : `${currentPlayer?.name || ''} 진행 중`}
+                    ? `당신의 턴입니다${turnRemainingSec != null ? ` · ${turnRemainingSec}초` : ''}`
+                    : `${currentPlayer?.name || ''} 진행 중${turnRemainingSec != null ? ` · ${turnRemainingSec}초` : ''}`}
           </div>
         </div>
         <div className="mobile-header-actions">
@@ -214,6 +234,17 @@ export function MobileControllerView({
               title={castConnected ? 'Chromecast 연결됨' : 'Chromecast 연결'}
             >
               <Cast size={16} />
+            </button>
+          )}
+          {gameState?.status === 'playing' && (
+            <button
+              type="button"
+              className="mobile-cast-icon-btn"
+              onClick={() => setConfirmMobileLeave(true)}
+              aria-label="파티 방 나가기"
+              title="파티 방 나가기"
+            >
+              <LogOut size={15} />
             </button>
           )}
           <div className="prestige-medal is-sm">{joinedMe.points}</div>
@@ -313,51 +344,126 @@ export function MobileControllerView({
 
       {gameState?.status === 'playing' && (
         <>
-          <div className="setup-mode-tabs" style={{ width: '100%', justifyContent: 'space-between' }}>
+          {/* Own Gems + Discounts + 10-Gem Cap HUD */}
+          <section className="mobile-panel mobile-economy-hud" aria-label="내 보유 보석 및 카드 할인 현황">
+            <div className="mobile-economy-head">
+              <span>내 보석 · 할인</span>
+              <span className={`numeric mobile-gem-cap ${myTotalGems >= 10 ? 'is-full' : ''}`}>
+                보석 {myTotalGems} / 10 · 킵 {joinedMe.reserved?.length || 0}/3
+              </span>
+            </div>
+            <div className="mobile-economy-strip">
+              {ALL_GEM_COLORS.map((color) => {
+                const gemCnt = joinedMe.gems?.[color] || 0;
+                const discCnt = color === 'gold' ? 0 : joinedMe.discounts?.[color] || 0;
+                return (
+                  <div
+                    key={color}
+                    className={`mobile-econ-cell is-${color}`}
+                    aria-label={`${GEM_META[color]?.label} 보석 ${gemCnt}개${color !== 'gold' ? `, 할인 ${discCnt}` : ''}`}
+                  >
+                    <FacetedGemSvg color={color} size={15} />
+                    <span className="numeric mobile-econ-gem">{gemCnt}</span>
+                    {color !== 'gold' && (
+                      <span className="numeric mobile-econ-disc">+{discCnt}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {canPassTurn && (
+            <div className="mobile-panel mobile-pass-banner" role="status">
+              <span style={{ fontSize: '0.82rem', color: '#fde68a' }}>
+                은행 보석이 고갈되고 킵/구매 가능한 카드가 없습니다.
+              </span>
+              <button
+                type="button"
+                className="btn-gilded-primary"
+                onClick={onPassTurn}
+                data-pass-turn="true"
+              >
+                <SkipForward size={15} /> 턴 패스하기
+              </button>
+            </div>
+          )}
+
+          <div className="mobile-play-tabs" role="tablist" aria-label="모바일 컨트롤러 탭">
             <button
               type="button"
+              role="tab"
+              aria-selected={mobileTab === 'gems'}
               className={`setup-tab-btn ${mobileTab === 'gems' ? 'is-active' : ''}`}
-              style={{ flex: 1 }}
               onClick={() => setMobileTab('gems')}
             >
               보석 채집
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={mobileTab === 'cards'}
               className={`setup-tab-btn ${mobileTab === 'cards' ? 'is-active' : ''}`}
-              style={{ flex: 1 }}
               onClick={() => setMobileTab('cards')}
             >
               시장 카드
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={mobileTab === 'reserved'}
               className={`setup-tab-btn ${mobileTab === 'reserved' ? 'is-active' : ''}`}
-              style={{ flex: 1 }}
               onClick={() => setMobileTab('reserved')}
             >
               킵 ({joinedMe.reserved?.length || 0})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'status'}
+              className={`setup-tab-btn ${mobileTab === 'status' ? 'is-active' : ''}`}
+              onClick={() => setMobileTab('status')}
+            >
+              현황
             </button>
           </div>
 
           {mobileTab === 'gems' && (
             <section className="mobile-panel">
-              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+              <div className="mobile-gem-bank-row">
                 {GEM_COLORS.map((color) => {
                   const picked = selectedGems.filter((c) => c === color).length;
+                  const bankCount = gameState.gems?.[color] || 0;
+                  const remainingAfterPick = Math.max(0, bankCount - picked);
                   return (
                     <GemChip
                       key={color}
                       color={color}
-                      count={gameState.gems?.[color] || 0}
+                      count={remainingAfterPick}
                       selectedCount={picked}
+                      showLabel
                       interactive={mobileIsMyTurn}
-                      disabled={!mobileIsMyTurn || (gameState.gems?.[color] || 0) === 0}
+                      disabled={!mobileIsMyTurn || bankCount === 0}
                       onClick={() => onToggleGemPick(color)}
                     />
                   );
                 })}
+                <GemChip
+                  color="gold"
+                  count={gameState.gems?.gold || 0}
+                  showLabel
+                  interactive={false}
+                />
               </div>
+              {gemSelectionHint && (
+                <p
+                  className="mobile-gem-hint"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {gemSelectionHint}
+                </p>
+              )}
               {selectedGems.length > 0 && (
                 <div className="mobile-gem-confirm-bar">
                   <button
@@ -383,31 +489,44 @@ export function MobileControllerView({
 
           {mobileTab === 'cards' && (
             <section className="mobile-panel">
-              {[3, 2, 1].map((tier) => (
-                <div key={tier} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--gold-primary)', fontWeight: 700 }}>
-                    {tier === 3 ? 'III단계' : tier === 2 ? 'II단계' : 'I단계'}
+              {[3, 2, 1].map((tier) => {
+                const deckLeft = gameState.deckCounts?.[tier] || 0;
+                const canBlindReserve =
+                  mobileIsMyTurn && (joinedMe.reserved?.length || 0) < 3 && deckLeft > 0;
+                return (
+                  <div key={tier} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div className="mobile-tier-row">
+                      <span style={{ fontSize: '0.8rem', color: 'var(--gold-primary)', fontWeight: 700 }}>
+                        {tier === 3 ? 'III단계' : tier === 2 ? 'II단계' : 'I단계'} (덱 {deckLeft}장)
+                      </span>
+                      {canBlindReserve && (
+                        <button
+                          type="button"
+                          className="mobile-blind-reserve-btn"
+                          onClick={() => onReserveCard(null, tier)}
+                        >
+                          <Bookmark size={12} /> 덱 비공개 킵
+                        </button>
+                      )}
+                    </div>
+                    <div className="mobile-card-grid">
+                      {(gameState.board?.[tier] || []).map((card) => (
+                        <DevelopmentCard
+                          key={card.id}
+                          card={card}
+                          affordable={canAffordCard(joinedMe, card)}
+                          interactive
+                          onClick={() =>
+                            onInspectCard
+                              ? onInspectCard(card, false)
+                              : setInspectCard({ card, fromReserved: false })
+                          }
+                        />
+                      ))}
+                    </div>
                   </div>
-                  <div className="mobile-card-grid">
-                    {(gameState.board?.[tier] || []).map((card) => (
-                      <DevelopmentCard
-                        key={card.id}
-                        card={card}
-                        affordable={canAffordCard(joinedMe, card)}
-                        interactive={mobileIsMyTurn}
-                        onClick={
-                          mobileIsMyTurn
-                            ? () =>
-                                onInspectCard
-                                  ? onInspectCard(card, false)
-                                  : setInspectCard({ card, fromReserved: false })
-                            : undefined
-                        }
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </section>
           )}
 
@@ -422,14 +541,11 @@ export function MobileControllerView({
                       key={card.id}
                       card={card}
                       affordable={canAffordCard(joinedMe, card)}
-                      interactive={mobileIsMyTurn}
-                      onClick={
-                        mobileIsMyTurn
-                          ? () =>
-                              onInspectCard
-                                ? onInspectCard(card, true)
-                                : setInspectCard({ card, fromReserved: true })
-                          : undefined
+                      interactive
+                      onClick={() =>
+                        onInspectCard
+                          ? onInspectCard(card, true)
+                          : setInspectCard({ card, fromReserved: true })
                       }
                     />
                   ))}
@@ -437,7 +553,87 @@ export function MobileControllerView({
               )}
             </section>
           )}
+
+          {mobileTab === 'status' && (
+            <section className="mobile-panel mobile-status-panel" aria-label="귀족 및 상인 현황">
+              <div className="mobile-status-section">
+                <div className="mobile-status-heading">
+                  <Crown size={14} color="#e2bd6d" /> 귀족 타일 ({gameState.nobles?.length || 0})
+                </div>
+                <div className="mobile-nobles-strip">
+                  {(gameState.nobles || []).map((noble, idx) => (
+                    <NobleTile key={noble.id} noble={noble} index={idx} compact />
+                  ))}
+                </div>
+              </div>
+              <div className="mobile-status-section">
+                <div className="mobile-status-heading">
+                  <Users size={14} color="#e2bd6d" /> 상인별 점수 · 보석
+                </div>
+                <div className="mobile-opponents-list">
+                  {players.map((p) => {
+                    const pGems = ALL_GEM_COLORS.reduce((s, c) => s + (Number(p.gems?.[c]) || 0), 0);
+                    const isTurn = currentPlayer?.id === p.id;
+                    return (
+                      <div key={p.id} className={`mobile-opp-row ${isTurn ? 'is-active' : ''}`}>
+                        <div className="mobile-opp-top">
+                          <strong>
+                            {p.name}
+                            {p.id === playerId ? ' (나)' : ''}
+                          </strong>
+                          <span className="numeric" style={{ color: 'var(--gold-bright)' }}>
+                            {p.points} PV
+                          </span>
+                        </div>
+                        <div className="mobile-opp-meta numeric">
+                          보석 {pGems}/10 · 카드 {p.cardCount ?? 0}장 · 킵 {p.reservedCount ?? p.reserved?.length ?? 0}/3
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
         </>
+      )}
+
+      {confirmMobileLeave && (
+        <div
+          className="steam-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="파티 나가기 확인"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmMobileLeave(false);
+          }}
+        >
+          <div ref={leaveDialogRef} tabIndex={-1} className="steam-modal-card dock-confirm-modal">
+            <h2 className="modal-title">파티 방에서 나가시겠습니까?</h2>
+            <p className="dock-confirm-modal-desc">
+              진행 중인 대전에서 나가면 메인 화면으로 이동합니다.
+            </p>
+            <div className="dock-confirm-modal-actions">
+              <button
+                type="button"
+                className="dock-confirm-modal-yes"
+                onClick={() => {
+                  setConfirmMobileLeave(false);
+                  onLeaveParty();
+                }}
+              >
+                나가기
+              </button>
+              <button
+                type="button"
+                className="dock-confirm-modal-no"
+                onClick={() => setConfirmMobileLeave(false)}
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {inspectCard && joinedMe && (() => {
@@ -451,7 +647,7 @@ export function MobileControllerView({
             canAct={mobileIsMyTurn}
             onBuy={() => onBuyCard(liveCard)}
             onReserve={() => onReserveCard(liveCard)}
-            onClose={() => setInspectCard(null)}
+            onClose={closeCardModal}
           />
         );
       })()}
@@ -468,37 +664,41 @@ export function MobileControllerView({
       )}
 
       {showPartyQrModal && activeRoomCode && (
-        <PartyQrModal
-          roomCode={activeRoomCode}
-          joinUrl={partyJoinUrl}
-          tvUrl={castTvUrl}
-          players={players}
-          hostId={gameState?.hostId}
-          myId={playerId}
-          gameStatus={gameState?.status || 'lobby'}
-          maxPlayers={maxSeats}
-          hasAndroidBridge={hasAndroidBridge}
-          castConnected={castConnected}
-          onCastToTv={onCastCurrentRoom}
-          onAddAi={onAddPartyAi}
-          onStartGame={onStartPartyGame}
-          onClose={() => setShowPartyQrModal(false)}
-        />
+        <Suspense fallback={null}>
+          <LazyPartyQrModal
+            roomCode={activeRoomCode}
+            joinUrl={partyJoinUrl}
+            tvUrl={castTvUrl}
+            players={players}
+            hostId={gameState?.hostId}
+            myId={playerId}
+            gameStatus={gameState?.status || 'lobby'}
+            maxPlayers={maxSeats}
+            hasAndroidBridge={hasAndroidBridge}
+            castConnected={castConnected}
+            onCastToTv={onCastCurrentRoom}
+            onAddAi={onAddPartyAi}
+            onStartGame={onStartPartyGame}
+            onClose={() => setShowPartyQrModal(false)}
+          />
+        </Suspense>
       )}
 
       {gameState?.status === 'finished' && (
-        <VictoryModal
-          key={`mob-${gameState.roomId || 'match'}-${gameState.winner?.id || 'win'}-${gameState.turnSequence || 0}`}
-          winner={gameState.winner}
-          winners={gameState.winners || []}
-          players={players}
-          myId={playerId}
-          muted={audio.muted}
-          lastSavedMatchId={gameState.lastSavedMatchId}
-          onOpenReplay={(mid) => onOpenReplayArchive(mid)}
-          onRestart={canControlActiveRoom ? onRestartEndOfGame : undefined}
-          onReturnHome={onLeaveParty}
-        />
+        <Suspense fallback={null}>
+          <LazyVictoryModal
+            key={`mob-${gameState.roomId || 'match'}-${gameState.matchEpoch || 1}-${gameState.winner?.id || 'win'}`}
+            winner={gameState.winner}
+            winners={gameState.winners || []}
+            players={players}
+            myId={playerId}
+            muted={audio.muted}
+            lastSavedMatchId={gameState.lastSavedMatchId}
+            onOpenReplay={(mid) => onOpenReplayArchive(mid)}
+            onRestart={canControlActiveRoom ? onRestartEndOfGame : undefined}
+            onReturnHome={onLeaveParty}
+          />
+        </Suspense>
       )}
 
       {showReplayModal && (

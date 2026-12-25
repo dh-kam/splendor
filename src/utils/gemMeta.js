@@ -23,12 +23,12 @@ export function pub(relativePath) {
 }
 
 export const GEM_META = {
-  white: { label: '다이아몬드', short: '다이아', en: 'Diamond' },
-  blue: { label: '사파이어', short: '사파이어', en: 'Sapphire' },
-  green: { label: '에메랄드', short: '에메랄드', en: 'Emerald' },
-  red: { label: '루비', short: '루비', en: 'Ruby' },
-  black: { label: '오닉스', short: '오닉스', en: 'Onyx' },
-  gold: { label: '황금 조커', short: '황금', en: 'Gold' },
+  white: { label: '다이아몬드', short: '다이아', en: 'Diamond', symbol: '◆' },
+  blue: { label: '사파이어', short: '사파이어', en: 'Sapphire', symbol: '▲' },
+  green: { label: '에메랄드', short: '에메랄드', en: 'Emerald', symbol: '■' },
+  red: { label: '루비', short: '루비', en: 'Ruby', symbol: '●' },
+  black: { label: '오닉스', short: '오닉스', en: 'Onyx', symbol: '✕' },
+  gold: { label: '황금 조커', short: '황금', en: 'Gold', symbol: '★' },
 };
 
 // Steam Splendor exact vertical chip column order (top -> bottom)
@@ -89,10 +89,18 @@ export function getNoblePortrait(noble, index = 0) {
   return PORTRAITS[key] || portraitNobleDuchess;
 }
 
+const NOBLE_CANDIDATE_CACHE = new Map();
+
 export function getNoblePortraitCandidates(noble, index = 0) {
+  const cacheKey = `${noble?.id || ''}:${index}`;
+  const cached = NOBLE_CANDIDATE_CACHE.get(cacheKey);
+  if (cached) return cached;
   const keys = resolveNoblePortraitCandidateKeys(noble, index);
-  const urls = keys.map((key) => PORTRAITS[key]).filter(Boolean);
-  return Array.from(new Set(urls));
+  const urls = Array.from(new Set(keys.map((key) => PORTRAITS[key]).filter(Boolean)));
+  if (NOBLE_CANDIDATE_CACHE.size < 128) {
+    NOBLE_CANDIDATE_CACHE.set(cacheKey, urls);
+  }
+  return urls;
 }
 
 const CARD_ART_MAP = {
@@ -127,17 +135,24 @@ const CARD_TINT_MAP = {
   black: 'rgba(54, 30, 20, 0.22)',
 };
 
+const CARD_ART_STYLE_CACHE = new Map();
+
 export function getCardArtStyle(card) {
   if (!card || card.id === 'secret') return undefined;
+  const cacheKey = `${card.level || 0}:${card.color || ''}`;
+  const cached = CARD_ART_STYLE_CACHE.get(cacheKey);
+  if (cached) return cached;
   const entry = CARD_ART_MAP[card.level]?.[card.color] || {
     img: pub('images/jewelry_shop.webp'),
     pos: 'center',
   };
   const tint = CARD_TINT_MAP[card.color] || 'rgba(16, 10, 14, 0.08)';
-  return {
+  const style = {
     backgroundImage: `linear-gradient(180deg, ${tint} 20%, rgba(16, 10, 14, 0.22) 72%, rgba(12, 7, 11, 0.66) 100%), url(${entry.img})`,
     backgroundPosition: entry.pos,
   };
+  CARD_ART_STYLE_CACHE.set(cacheKey, style);
+  return style;
 }
 
 export const CARD_BACK_ART = {
@@ -158,12 +173,18 @@ export const CARD_BACK_ART = {
   },
 };
 
+const CARD_BACK_STYLE_CACHE = new Map();
+
 export function getCardBackStyle(tier = 1) {
+  const cached = CARD_BACK_STYLE_CACHE.get(tier);
+  if (cached) return cached;
   const entry = CARD_BACK_ART[tier] || CARD_BACK_ART[1];
-  return {
+  const style = {
     backgroundImage: `url(${entry.img})`,
     backgroundSize: entry.size,
     backgroundPosition: entry.pos,
     backgroundRepeat: 'no-repeat',
   };
+  CARD_BACK_STYLE_CACHE.set(tier, style);
+  return style;
 }

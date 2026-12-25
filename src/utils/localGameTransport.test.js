@@ -137,3 +137,53 @@ test('localGameTransport preserves exact card cost across reserve-card state sna
   }
 });
 
+test('localGameTransport enforces canResetRoom guard, increments matchEpoch, handles pass-turn, and rejects join-party-room in static mode', () => {
+  const sock = createLocalGameSocket({ aiDelayMs: 5000 });
+  const states = [];
+  sock.on('state-update', (st) => states.push(st));
+
+  try {
+    sock.emit('start-sandbox', {
+      roomId: 'test_local_guard',
+      mode: 'pve',
+      count: 2,
+      playerId: 'human_1',
+      playerName: '상인',
+    });
+
+    const initial = states[states.length - 1];
+    assert.equal(initial.matchEpoch, 1);
+
+    // Unconfirmed mid-game restart MUST be rejected (preserves turnSequence & epoch)
+    sock.emit('take-gems', { playerId: 'human_1', colors: ['white', 'blue', 'green'] });
+    const afterTake = states[states.length - 1];
+    assert.ok(afterTake.turnSequence > 1);
+
+    sock.emit('restart-game', { trigger: 'implicit', explicitConfirm: false });
+    assert.equal(states[states.length - 1].turnSequence, afterTake.turnSequence);
+    assert.equal(states[states.length - 1].matchEpoch, 1);
+
+    // Explicit confirmed restart increments matchEpoch cleanly
+    sock.emit('restart-game', { trigger: 'explicit-user-restart', explicitConfirm: true });
+    assert.equal(states[states.length - 1].matchEpoch, 2);
+    assert.equal(states[states.length - 1].turnSequence, 1);
+
+    // Static-mode join-party-room and join-game return ok:false ack cleanly
+    let joinPartyAck = null;
+    sock.emit('join-party-room', { roomCode: 'ABCD12', playerId: 'human_1', name: '상인' }, (ack) => {
+      joinPartyAck = ack;
+    });
+    assert.equal(joinPartyAck?.ok, false);
+    assert.equal(joinPartyAck?.reason, 'static-mode');
+
+    let joinLocalAck = null;
+    sock.emit('join-game', { playerId: 'human_1', name: '상인' }, (ack) => {
+      joinLocalAck = ack;
+    });
+    assert.equal(joinLocalAck?.ok, false);
+    assert.equal(joinLocalAck?.reason, 'static-mode');
+  } finally {
+    sock.destroy();
+  }
+});
+

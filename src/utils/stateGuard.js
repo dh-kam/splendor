@@ -17,7 +17,21 @@ export function shouldAcceptStateUpdate(
     return { accept: false, reason: 'room-mismatch' };
   }
 
-  // Prevent unexpected mid-game board/chip reset regression (turnSequence rolling backward)
+  // Accept authoritative match restarts / resets when server advances matchEpoch
+  if (
+    prevState &&
+    typeof prevState.matchEpoch === 'number' &&
+    typeof nextState.matchEpoch === 'number'
+  ) {
+    if (nextState.matchEpoch > prevState.matchEpoch) {
+      return { accept: true, reason: 'new-match-epoch' };
+    }
+    if (nextState.matchEpoch < prevState.matchEpoch && !allowExplicitReset) {
+      return { accept: false, reason: 'stale-match-epoch' };
+    }
+  }
+
+  // Prevent unexpected mid-game board/chip reset regression (turnSequence rolling backward within same epoch)
   if (
     prevState &&
     prevState.status === 'playing' &&
@@ -47,7 +61,15 @@ export function shouldPreserveChipSelection(prevState, nextState, playerId) {
     return false;
   }
 
-  // If turnSequence advanced (e.g., timeout or completed turn), drop previous turn's selection
+  // If matchEpoch or turnSequence advanced (e.g., restart, timeout, or completed turn), drop previous selection
+  if (
+    prevState &&
+    typeof prevState.matchEpoch === 'number' &&
+    typeof nextState.matchEpoch === 'number' &&
+    prevState.matchEpoch !== nextState.matchEpoch
+  ) {
+    return false;
+  }
   if (
     prevState &&
     typeof prevState.turnSequence === 'number' &&

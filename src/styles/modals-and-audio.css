@@ -191,7 +191,7 @@
   max-width: calc(100vw - 20px);
   max-height: calc(100vh - 24px);
   max-height: calc(100dvh - 24px);
-  z-index: 52;
+  z-index: 46;
   border-radius: 14px;
   background: linear-gradient(180deg, rgba(46, 27, 46, 0.97) 0%, rgba(21, 11, 22, 0.98) 100%);
   border: 1.5px solid var(--gold-line-strong);
@@ -482,13 +482,13 @@
   background: rgba(68, 42, 66, 0.94);
 }
 
-/* Toast Notification */
+/* Toast Notification (always above every modal backdrop) */
 .steam-toast {
   position: fixed;
   top: 16px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 60;
+  z-index: 90;
   padding: 10px 20px;
   border-radius: 10px;
   background: linear-gradient(180deg, rgba(132, 32, 42, 0.96) 0%, rgba(82, 16, 24, 0.98) 100%);
@@ -510,12 +510,18 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .steam-modal-card {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 16px;
   background: linear-gradient(180deg, rgba(50, 30, 49, 0.98) 0%, rgba(24, 13, 25, 0.99) 100%);
   border: 2px solid var(--gold-line-strong);

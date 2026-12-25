@@ -38,7 +38,9 @@
 }
 
 .mobile-shell {
+  --card-h: 136px;
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   max-width: 460px;
   margin: 0 auto;
@@ -46,6 +48,176 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.mobile-economy-hud {
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.mobile-economy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.mobile-gem-cap {
+  color: var(--ink-secondary);
+}
+
+.mobile-gem-cap.is-full {
+  color: #fde047;
+}
+
+.mobile-economy-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.mobile-econ-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 2px;
+  border-radius: 8px;
+  background: rgba(16, 8, 20, 0.76);
+  border: 1px solid rgba(226, 189, 109, 0.24);
+}
+
+.mobile-econ-gem {
+  font-size: 0.8rem;
+  color: var(--ink-primary);
+  line-height: 1.1;
+}
+
+.mobile-econ-disc {
+  font-size: 0.66rem;
+  color: #8ce5b4;
+  line-height: 1.1;
+}
+
+.mobile-play-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(22, 11, 24, 0.78);
+  border: 1.5px solid var(--gold-line);
+}
+
+.mobile-play-tabs .setup-tab-btn {
+  padding: 8px 4px;
+  font-size: 0.78rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.mobile-gem-bank-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 6px;
+  justify-items: center;
+}
+
+.mobile-gem-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #fde68a;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.mobile-tier-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobile-blind-reserve-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(242, 207, 122, 0.6);
+  background: rgba(226, 189, 109, 0.16);
+  color: var(--gold-bright);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.mobile-pass-banner {
+  border-color: rgba(250, 204, 21, 0.72);
+  background: rgba(58, 36, 16, 0.92);
+}
+
+.mobile-status-panel {
+  gap: 14px;
+}
+
+.mobile-status-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-status-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.mobile-nobles-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mobile-opponents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-opp-row {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(16, 8, 20, 0.76);
+  border: 1px solid rgba(226, 189, 109, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mobile-opp-row.is-active {
+  border-color: var(--gold-bright);
+  background: rgba(52, 31, 50, 0.88);
+}
+
+.mobile-opp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.mobile-opp-meta {
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
 }
 
 .mobile-panel {
@@ -79,6 +251,7 @@
 }
 
 .mobile-card-grid .steam-dev-card {
+  --card-h: 152px;
   width: 100%;
   height: auto;
   aspect-ratio: 2.5 / 3.45;

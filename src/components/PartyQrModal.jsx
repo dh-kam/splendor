@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { X, Copy, Check, Cast, Tv, Users, Sparkles, Play } from 'lucide-react';
 import { MAX_PARTY_PLAYERS } from '../utils/castBridge';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 
 /**
  * Phone-side Party Invite QR & Chromecast Connection Modal.
@@ -25,23 +26,68 @@ export function PartyQrModal({
   onClose,
 }) {
   const [copiedKey, setCopiedKey] = useState(null);
+  const [copyErrorKey, setCopyErrorKey] = useState(null);
+  const copyTimerRef = useRef(null);
+  const dialogRef = useDialogFocusTrap(true);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const isHost = Boolean(hostId && myId && hostId === myId);
   const currentCount = players.length;
   const remainingSlots = Math.max(0, maxPlayers - currentCount);
   const maxGuests = Math.max(0, maxPlayers - 1);
 
+  const scheduleResetCopy = (key) => {
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedKey((curr) => (curr === key ? null : curr));
+      setCopyErrorKey((curr) => (curr === key ? null : curr));
+      copyTimerRef.current = null;
+    }, 1800);
+  };
+
   const copyText = async (text, key) => {
+    if (!text) return;
+    let copied = false;
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(text);
+        copied = true;
       }
-      setCopiedKey(key);
-      window.setTimeout(() => {
-        setCopiedKey((curr) => (curr === key ? null : curr));
-      }, 1800);
     } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copied = Boolean(document.execCommand?.('copy'));
+      } catch {
+        copied = false;
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    if (copied) {
+      setCopyErrorKey(null);
+      setCopiedKey(key);
+      scheduleResetCopy(key);
+    } else {
       setCopiedKey(null);
+      setCopyErrorKey(key);
+      scheduleResetCopy(key);
     }
   };
 
@@ -56,7 +102,7 @@ export function PartyQrModal({
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="steam-modal-card party-qr-card">
+      <div ref={dialogRef} tabIndex={-1} className="steam-modal-card party-qr-card">
         <div className="party-qr-header">
           <div className="party-qr-title-wrap">
             <span className="party-qr-kicker">
@@ -90,7 +136,13 @@ export function PartyQrModal({
               onClick={() => copyText(joinUrl, 'join')}
             >
               {copiedKey === 'join' ? <Check size={13} /> : <Copy size={13} />}
-              <span>{copiedKey === 'join' ? '복사됨' : '링크 복사'}</span>
+              <span>
+                {copiedKey === 'join'
+                  ? '복사됨'
+                  : copyErrorKey === 'join'
+                    ? '직접 복사 필요'
+                    : '링크 복사'}
+              </span>
             </button>
           </div>
 
@@ -172,7 +224,13 @@ export function PartyQrModal({
                 onClick={() => copyText(tvUrl, 'tv')}
               >
                 {copiedKey === 'tv' ? <Check size={15} /> : <Tv size={15} />}
-                <span>{copiedKey === 'tv' ? 'TV 주소 복사됨' : 'TV 보드 링크 복사'}</span>
+                <span>
+                  {copiedKey === 'tv'
+                    ? 'TV 주소 복사됨'
+                    : copyErrorKey === 'tv'
+                      ? '복사 실패 (URL 선택)'
+                      : 'TV 보드 링크 복사'}
+                </span>
               </button>
             )}
           </div>

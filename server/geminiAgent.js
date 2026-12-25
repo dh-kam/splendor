@@ -70,16 +70,73 @@ export const PERSONA_PRESETS = {
 
 export const VALID_PERSONA_IDS = new Set(Object.keys(PERSONA_PRESETS));
 const MAX_CUSTOM_PROFILES = 8;
+export const DEFAULT_GEMINI_TIMEOUT_MS = 25000;
+export const DEFAULT_VERIFY_TIMEOUT_MS = 12000;
+
+function createLinkedAbortController(parentSignal, timeoutMs) {
+  const controller = new AbortController();
+  const cleanTimeout = Math.max(100, Number(timeoutMs) || DEFAULT_GEMINI_TIMEOUT_MS);
+  const onParentAbort = () => {
+    controller.abort(parentSignal?.reason || new Error('Gemini request aborted'));
+  };
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      onParentAbort();
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    const err = new Error(`Gemini API request timed out after ${cleanTimeout}ms`);
+    err.name = 'TimeoutError';
+    controller.abort(err);
+  }, cleanTimeout);
+  if (typeof timer.unref === 'function') timer.unref();
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (parentSignal) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
+  };
+  return { controller, signal: controller.signal, cleanup };
+}
+
+function awaitWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(signal.reason || Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason || Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
 
 /**
  * Creates a configured server-side GoogleGenAI client using process.env.GEMINI_API_KEY.
  */
-export function createServerGeminiClient(apiKey = process.env.GEMINI_API_KEY) {
+export function createServerGeminiClient(
+  apiKey = process.env.GEMINI_API_KEY,
+  { timeoutMs = DEFAULT_GEMINI_TIMEOUT_MS } = {}
+) {
   const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : '';
   if (!cleanKey) return null;
   return new GoogleGenAI({
     apiKey: cleanKey,
     httpOptions: {
+      timeout: Math.max(1000, Number(timeoutMs) || DEFAULT_GEMINI_TIMEOUT_MS),
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -94,6 +151,20 @@ export function classifyGeminiError(err) {
   const rawMessage = String(err?.message || err || 'Unknown Gemini API error');
   const status = Number(err?.status || err?.code || 0);
   const upper = rawMessage.toUpperCase();
+
+  if (
+    err?.name === 'TimeoutError' ||
+    err?.name === 'AbortError' ||
+    upper.includes('TIMED OUT') ||
+    upper.includes('TIMEOUT') ||
+    upper.includes('ABORTED')
+  ) {
+    return {
+      code: 'GEMINI_TIMEOUT',
+      httpStatus: 504,
+      message: 'Gemini API 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.',
+    };
+  }
 
   if (
     status === 401 ||
@@ -325,11 +396,13 @@ export async function verifyGeminiConnection({
   model = 'gemini-4-hydrogen',
   apiKey = process.env.GEMINI_API_KEY,
   client = null,
+  timeoutMs = DEFAULT_VERIFY_TIMEOUT_MS,
+  signal = null,
 } = {}) {
   const allowedModels = resolveAllowedGeminiModels();
   const allowedIds = new Set(allowedModels.map((m) => m.id));
   const cleanModel = allowedIds.has(model) ? model : allowedModels[0].id;
-  const ai = client || createServerGeminiClient(apiKey);
+  const ai = client || createServerGeminiClient(apiKey, { timeoutMs });
   if (!ai) {
     return {
       ok: false,
@@ -342,10 +415,12 @@ export async function verifyGeminiConnection({
   }
 
   const startedAt = Date.now();
+  const linked = createLinkedAbortController(signal, timeoutMs);
   try {
     const config =
       cleanModel === 'gemini-3.1-flash-lite'
         ? {
+            abortSignal: linked.signal,
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -355,6 +430,7 @@ export async function verifyGeminiConnection({
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           }
         : {
+            abortSignal: linked.signal,
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -364,11 +440,14 @@ export async function verifyGeminiConnection({
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           };
 
-    const response = await ai.models.generateContent({
-      model: cleanModel,
-      contents: 'Return {"ready": true} to confirm Splendor AI agent readiness.',
-      config,
-    });
+    const response = await awaitWithAbort(
+      ai.models.generateContent({
+        model: cleanModel,
+        contents: 'Return {"ready": true} to confirm Splendor AI agent readiness.',
+        config,
+      }),
+      linked.signal
+    );
 
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const text = (response?.text || '').trim();
@@ -424,6 +503,8 @@ export async function verifyGeminiConnection({
       latencyMs: Math.max(1, Date.now() - startedAt),
       message: classified.message,
     };
+  } finally {
+    linked.cleanup();
   }
 }
 
@@ -528,6 +609,15 @@ export function buildIndexedActionMenu(legalActions, maxItems = 48) {
     });
   }
 
+  if (items.length === 0 && legalActions.canPass) {
+    items.push({
+      index: 0,
+      type: 'pass',
+      payload: {},
+      summary: 'PASS (no other legal actions available)',
+    });
+  }
+
   return items;
 }
 
@@ -600,6 +690,8 @@ export function executeAgentActionItem(game, playerId, actionItem) {
       return game.reserveCard(playerId, actionItem.payload.cardId || null, actionItem.payload.tier || null);
     case 'return-gems':
       return game.returnGems(playerId, actionItem.payload.gemCounts);
+    case 'pass':
+      return game.passTurn(playerId);
     default:
       return { success: false, reason: `Unsupported action type: ${actionItem.type}` };
   }
@@ -615,6 +707,8 @@ export async function decideGeminiMove({
   profile = {},
   apiKey = process.env.GEMINI_API_KEY,
   client = null,
+  timeoutMs = DEFAULT_GEMINI_TIMEOUT_MS,
+  signal = null,
 } = {}) {
   const legalActions = computeLegalActions(game, playerId);
   if (!legalActions.isMyTurn) {
@@ -629,7 +723,7 @@ export async function decideGeminiMove({
   const allowedModels = resolveAllowedGeminiModels();
   const allowedIds = new Set(allowedModels.map((m) => m.id));
   const cleanModel = allowedIds.has(profile.model) ? profile.model : allowedModels[0].id;
-  const ai = client || createServerGeminiClient(apiKey);
+  const ai = client || createServerGeminiClient(apiKey, { timeoutMs });
   if (!ai) {
     return {
       ok: false,
@@ -642,36 +736,45 @@ export async function decideGeminiMove({
   const { systemInstruction, userPrompt } = buildSplendorAgentPrompt(game, playerId, actionMenu, profile);
 
   const thinkingLevel = cleanModel === 'gemini-3.1-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
-  const requestParams = {
-    model: cleanModel,
-    contents: userPrompt,
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          actionIndex: {
-            type: Type.INTEGER,
-            description: `Exact integer index from legalActions (0 to ${actionMenu.length - 1})`,
-          },
-          rationale: {
-            type: Type.STRING,
-            description: 'Concise 1-sentence Korean strategic rationale for this move.',
-          },
-        },
-        required: ['actionIndex', 'rationale'],
-      },
-      thinkingConfig: { thinkingLevel },
-    },
-  };
 
   let lastErr = null;
   let lastCode = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (signal?.aborted) {
+      return {
+        ok: false,
+        code: 'GEMINI_TIMEOUT',
+        message: '턴 종료 또는 방 상태 변경으로 Gemini 요청이 취소되었습니다.',
+      };
+    }
+    const linked = createLinkedAbortController(signal, timeoutMs);
+    const requestParams = {
+      model: cleanModel,
+      contents: userPrompt,
+      config: {
+        abortSignal: linked.signal,
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            actionIndex: {
+              type: Type.INTEGER,
+              description: `Exact integer index from legalActions (0 to ${actionMenu.length - 1})`,
+            },
+            rationale: {
+              type: Type.STRING,
+              description: 'Concise 1-sentence Korean strategic rationale for this move.',
+            },
+          },
+          required: ['actionIndex', 'rationale'],
+        },
+        thinkingConfig: { thinkingLevel },
+      },
+    };
     try {
       const startedAt = Date.now();
-      const response = await ai.models.generateContent(requestParams);
+      const response = await awaitWithAbort(ai.models.generateContent(requestParams), linked.signal);
       const latencyMs = Math.max(1, Date.now() - startedAt);
       const rawText = (response?.text || '').trim();
       const parsed = JSON.parse(rawText);
@@ -697,7 +800,7 @@ export async function decideGeminiMove({
       lastErr = err;
       lastCode = err?.internalCode || null;
       const classified = classifyGeminiError(err);
-      // Do not retry auth/key/quota/404 errors
+      // Do not retry auth/key/quota/404/timeout errors
       if (classified.code !== 'GEMINI_UPSTREAM_ERROR') {
         return {
           ok: false,
@@ -705,9 +808,11 @@ export async function decideGeminiMove({
           message: classified.message,
         };
       }
-      if (attempt === 0) {
+      if (attempt === 0 && !signal?.aborted) {
         await new Promise((r) => setTimeout(r, 450));
       }
+    } finally {
+      linked.cleanup();
     }
   }
 

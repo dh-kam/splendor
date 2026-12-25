@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 import { GemChip } from './SplendorVisuals';
-import { ALL_GEM_COLORS } from '../utils/gemMeta';
+import { ALL_GEM_COLORS, GEM_META } from '../utils/gemMeta';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 
 export function ExcessGemReturnModal({
   player,
@@ -10,11 +11,12 @@ export function ExcessGemReturnModal({
   onAdjustColor,
   onSubmit,
 }) {
+  const dialogRef = useDialogFocusTrap(Boolean(player));
   if (!player) return null;
 
   return (
     <div className="steam-modal-backdrop" role="dialog" aria-modal="true" aria-label="초과 보석 반납">
-      <div className="steam-modal-card">
+      <div ref={dialogRef} tabIndex={-1} className="steam-modal-card">
         <div className="modal-header-row">
           <h2 className="modal-title">보석 10개 초과 반납</h2>
           <span className="numeric" style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>
@@ -35,6 +37,7 @@ export function ExcessGemReturnModal({
                   color={color}
                   count={held - picked}
                   selectedCount={picked}
+                  showLabel
                   interactive
                   onClick={() => onAdjustColor(color, 1)}
                 />
@@ -43,6 +46,7 @@ export function ExcessGemReturnModal({
                     type="button"
                     className="floating-cancel-btn"
                     style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                    aria-label={`${GEM_META[color]?.label || color} 반납 수량 1개 줄이기`}
                     onClick={() => onAdjustColor(color, -1)}
                   >
                     -1

@@ -165,10 +165,18 @@ export function computeLegalActions(game, playerId, now = Date.now()) {
     }
   }
 
+  const canPass =
+    buyActions.length === 0 &&
+    takeThreeOptions.length === 0 &&
+    takeTwoColors.length === 0 &&
+    reserveBoardCardIds.length === 0 &&
+    reserveDeckTiers.length === 0;
+
   return {
     isMyTurn: true,
     phase: 'action',
     turnSequence: game.turnSequence,
+    matchEpoch: game.matchEpoch || 1,
     remainingMs,
     totalGems,
     gemSlotsBeforeCap: Math.max(0, 10 - totalGems),
@@ -180,6 +188,7 @@ export function computeLegalActions(game, playerId, now = Date.now()) {
     willReceiveGoldOnReserve: canReserve && (game.gems?.gold || 0) > 0,
     reserveBoardCards: reserveBoardCardIds,
     reserveDeckTiers,
+    canPass,
   };
 }
 
@@ -297,6 +306,19 @@ export function buildBroadcastHighlights(game) {
   return highlights;
 }
 
+function sanitizePublicAgentMeta(meta) {
+  if (!meta || typeof meta !== 'object') return null;
+  const clean = {};
+  if (meta.provider !== undefined) clean.provider = meta.provider;
+  if (meta.profileId !== undefined) clean.profileId = meta.profileId;
+  if (meta.model !== undefined) clean.model = meta.model;
+  if (meta.persona !== undefined) clean.persona = meta.persona;
+  if (meta.clientName !== undefined) clean.clientName = meta.clientName;
+  if (meta.connected !== undefined) clean.connected = Boolean(meta.connected);
+  if (meta.connectedAt !== undefined) clean.connectedAt = meta.connectedAt;
+  return clean;
+}
+
 /**
  * Builds a clean, role-scoped JSON state snapshot for MCP tools & resources.
  * - role === 'commentator': Omniscient (reveals ALL players' hidden reserved cards + highlights + commentary)
@@ -320,7 +342,7 @@ export function buildRoleScopedState(
       name: p.name,
       seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
       isAi: Boolean(p.isAi),
-      agentMeta: p.agentMeta || null,
+      agentMeta: sanitizePublicAgentMeta(p.agentMeta),
       points: p.points,
       gems: { ...p.gems },
       totalGems: countTotalGems(p.gems),
@@ -348,6 +370,7 @@ export function buildRoleScopedState(
     roomKind: room.kind,
     role,
     status: game.status,
+    matchEpoch: game.matchEpoch || room.matchEpoch || 1,
     turnSequence: game.turnSequence,
     currentPlayerIndex: game.currentPlayerIndex,
     activePlayerId: currentPlayer?.id || null,

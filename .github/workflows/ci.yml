@@ -1,8 +1,13 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -28,3 +33,6 @@ jobs:
 
       - name: Verify production build
         run: npm run build
+
+      - name: Verify GitHub Pages static build
+        run: npm run build:pages

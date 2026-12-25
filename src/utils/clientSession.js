@@ -22,24 +22,30 @@ export function getCenterRect(selector) {
 
 export function getStoredSessionToken(scopeKey) {
   if (!scopeKey) return null;
-  return safeStorageGet('session', `splendor_sess_tok_${scopeKey}`);
+  const key = `splendor_sess_tok_${scopeKey}`;
+  return safeStorageGet('local', key) || safeStorageGet('session', key);
 }
 
 export function saveStoredSessionToken(scopeKey, token) {
   if (!scopeKey || !token) return;
-  safeStorageSet('session', `splendor_sess_tok_${scopeKey}`, token);
+  const key = `splendor_sess_tok_${scopeKey}`;
+  safeStorageSet('local', key, token);
+  safeStorageSet('session', key, token);
 }
 
 export function getStoredHostToken(roomCode) {
   const norm = normalizeClientRoomCode(roomCode);
   if (!norm) return null;
-  return safeStorageGet('session', `splendor_host_tok_${norm}`);
+  const key = `splendor_host_tok_${norm}`;
+  return safeStorageGet('local', key) || safeStorageGet('session', key);
 }
 
 export function saveStoredHostToken(roomCode, hostToken) {
   const norm = normalizeClientRoomCode(roomCode);
   if (!norm || !hostToken) return;
-  safeStorageSet('session', `splendor_host_tok_${norm}`, hostToken);
+  const key = `splendor_host_tok_${norm}`;
+  safeStorageSet('local', key, hostToken);
+  safeStorageSet('session', key, hostToken);
 }
 
 export function getInitialRoute() {

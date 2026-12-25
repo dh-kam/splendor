@@ -86,7 +86,6 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  user-select: none;
 }
 
 html,
@@ -110,9 +109,118 @@ body {
       transparent 2px,
       transparent 14px
     );
-  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Re-enable native text selection in inputs, codes, logs, and copyable fields */
+input,
+textarea,
+code,
+pre,
+.selectable-code,
+.chronicle-list,
+.mcp-snippet-pre,
+.mcp-endpoint-code,
+.mcp-token-masked,
+.party-room-code-val,
+.commentary-latest-line,
+.commentary-history-text,
+.replay-rationale-inline,
+.replay-action-text,
+.error-boundary-code {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Accessible high-contrast keyboard focus ring across dark velvet surfaces */
+:focus-visible {
+  outline: 2.5px solid #f7d98b;
+  outline-offset: 2px;
+}
+
+.steam-dev-card:focus-visible,
+.steam-deck-slot:focus-visible,
+.steam-opponent-plaque:focus-visible {
+  outline: 2.5px solid #fff2be;
+  outline-offset: -2px;
+}
+
+/* Color-blind accessible gem shape markers (WCAG 1.4.1) */
+.pip-symbol,
+.req-symbol,
+.econ-symbol {
+  font-style: normal;
+  line-height: 1;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.pip-symbol {
+  font-size: 0.62em;
+  margin-right: 1px;
+}
+
+.req-symbol {
+  font-size: 0.56em;
+  margin-right: 1px;
+}
+
+.econ-symbol {
+  font-size: 0.58em;
+  margin-right: 1px;
+}
+
+.clay-chip-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+/* ErrorBoundary Recovery Screen */
+.error-boundary-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.error-boundary-card {
+  max-width: 480px;
+  text-align: center;
+}
+
+.error-boundary-desc {
+  font-size: 0.9rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.error-boundary-code {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(12, 6, 14, 0.82);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+
+.error-boundary-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.error-boundary-actions > button {
+  flex: 1 1 140px;
 }
 
 button,

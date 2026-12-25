@@ -1,3 +1,4 @@
+import { memo, lazy, Suspense, useRef, useCallback, useEffect } from 'react';
 import {
   Volume2,
   VolumeX,
@@ -11,6 +12,7 @@ import {
   Cast,
   Play,
   Bot,
+  SkipForward,
 } from 'lucide-react';
 import {
   SplendorEmblem,
@@ -34,12 +36,106 @@ import { TurnGlowBorder } from '../components/TurnGlowBorder';
 import { CommentaryTicker } from '../components/CommentaryTicker';
 import { CardActionModal } from '../components/CardActionModal';
 import { ExcessGemReturnModal } from '../components/ExcessGemReturnModal';
-import { VictoryModal } from '../components/VictoryModal';
-import { McpConnectDrawer } from '../components/McpConnectDrawer';
 import { ReplayModal } from '../components/ReplayModal';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { GEM_META, GEM_COLORS, STEAM_TOKEN_ORDER, getPlayerPortrait } from '../utils/gemMeta';
 import { getSoundTheme } from '../utils/soundThemes';
 import { canAffordCard, resolveLiveInspectCard } from '../utils/cardEconomy';
+
+const LazyVictoryModal = lazy(() =>
+  import('../components/VictoryModal').then((m) => ({ default: m.VictoryModal }))
+);
+const LazyMcpConnectDrawer = lazy(() =>
+  import('../components/McpConnectDrawer').then((m) => ({ default: m.McpConnectDrawer }))
+);
+
+const TabletopMarketZone = memo(function TabletopMarketZone({
+  deckCounts,
+  board,
+  focusMap,
+  newlyDealtIds,
+  interactiveBoard,
+  canInspectTabletop,
+  humanPlayer,
+  onReserveCard,
+  onInspectCard,
+}) {
+  const focusedIds = new Set(Object.values(focusMap || {}));
+  const newlyDealtSet = new Set(newlyDealtIds || []);
+  const reserveCapReached = (humanPlayer?.reserved?.length || 0) >= 3;
+
+  return (
+    <section className="steam-market-zone" aria-label="개발 카드 시장">
+      {[3, 2, 1].map((tier) => (
+        <div key={tier} className="steam-tier-row" data-tier={tier}>
+          <SteamDeckStack3D
+            tier={tier}
+            count={deckCounts?.[tier] ?? 0}
+            interactive={interactiveBoard}
+            disabled={!interactiveBoard || reserveCapReached}
+            onClick={() => onReserveCard(null, tier)}
+          />
+          {(board?.[tier] || []).map((card) => {
+            const isFocused = focusedIds.has(card.id);
+            const affordable = interactiveBoard && canAffordCard(humanPlayer, card);
+            const isNew = newlyDealtSet.has(card.id);
+            return (
+              <DevelopmentCard
+                key={card.id}
+                card={card}
+                affordable={affordable}
+                isFocused={isFocused}
+                isNew={isNew}
+                interactive={canInspectTabletop}
+                onClick={canInspectTabletop ? () => onInspectCard(card, false) : undefined}
+              />
+            );
+          })}
+        </div>
+      ))}
+    </section>
+  );
+});
+
+const TabletopChipBank = memo(function TabletopChipBank({
+  gems,
+  selectedGems,
+  interactiveBoard,
+  canAutoCancel,
+  onToggleGemPick,
+  onCancelAutoMode,
+}) {
+  return (
+    <section className="steam-chip-bank-col" aria-label="보석 은행 토큰">
+      {STEAM_TOKEN_ORDER.map((color) => {
+        const count = gems?.[color] || 0;
+        const picked = selectedGems.filter((c) => c === color).length;
+        return (
+          <PokerChipStack3D
+            key={color}
+            color={color}
+            count={count}
+            selectedCount={picked}
+            interactive={interactiveBoard}
+            disabled={!interactiveBoard}
+            onClick={() => onToggleGemPick(color)}
+            onAutoCancel={canAutoCancel ? () => onCancelAutoMode() : null}
+          />
+        );
+      })}
+    </section>
+  );
+});
+
+const TabletopNoblesCol = memo(function TabletopNoblesCol({ nobles }) {
+  return (
+    <aside className="steam-nobles-col" aria-label="귀족 타일">
+      {(nobles || []).map((noble, idx) => (
+        <NobleTile key={noble.id} noble={noble} index={idx} />
+      ))}
+    </aside>
+  );
+});
 
 export function TabletopView({
   viewMode,
@@ -69,6 +165,7 @@ export function TabletopView({
   setSelectedGems,
   canSubmitGemPick,
   gemSelectionHint,
+  canPassTurn = false,
   inspectCard,
   setInspectCard,
   inspectedPlayerId,
@@ -98,16 +195,42 @@ export function TabletopView({
   onConfirmGems,
   onBuyCard,
   onReserveCard,
+  onPassTurn,
   onCancelAutoMode,
   onAdjustReturnColor,
   onSubmitGemReturn,
   onExplicitRestart,
   onEndOfGameRestart,
+  onResetLocalTable,
   onReturnHomeFromTabletop,
   onReturnHomeFromVictory,
   onOpenReplayArchive,
   onCloseReplayModal,
 }) {
+  const showRestartConfirm = Boolean(confirmRestart && canControlActiveRoom);
+  const showExitConfirm = Boolean(confirmExit && needsExitConfirm);
+  const confirmDialogRef = useDialogFocusTrap(Boolean(gameState && (showRestartConfirm || showExitConfirm)));
+
+  // Stable callback proxies so 1-Hz clockNow ticks never force memoized Market/Bank/Nobles re-renders
+  const boardHandlersRef = useRef({
+    onReserveCard,
+    onInspectCard,
+    onToggleGemPick,
+    onCancelAutoMode,
+  });
+  useEffect(() => {
+    boardHandlersRef.current = {
+      onReserveCard,
+      onInspectCard,
+      onToggleGemPick,
+      onCancelAutoMode,
+    };
+  });
+  const stableReserveCard = useCallback((card, tier) => boardHandlersRef.current.onReserveCard?.(card, tier), []);
+  const stableInspectCard = useCallback((card, fromReserved) => boardHandlersRef.current.onInspectCard?.(card, fromReserved), []);
+  const stableToggleGemPick = useCallback((color) => boardHandlersRef.current.onToggleGemPick?.(color), []);
+  const stableCancelAutoMode = useCallback(() => boardHandlersRef.current.onCancelAutoMode?.(), []);
+
   if (!gameState) {
     return (
       <main className="setup-stage">
@@ -140,8 +263,6 @@ export function TabletopView({
     ? Object.values(dockMerchant.gems || {}).reduce((a, b) => a + b, 0)
     : 0;
   const dockIsCurrent = dockMerchant && currentPlayer?.id === dockMerchant.id;
-  const showRestartConfirm = Boolean(confirmRestart && canControlActiveRoom);
-  const showExitConfirm = Boolean(confirmExit && needsExitConfirm);
 
   return (
     <div
@@ -275,67 +396,31 @@ export function TabletopView({
           )}
         </div>
 
-        {/* 2. CENTER: 3x5 DEVELOPMENT CARD MARKET ON OPEN VELVET */}
-        <section className="steam-market-zone" aria-label="개발 카드 시장">
-          {[3, 2, 1].map((tier) => (
-            <div key={tier} className="steam-tier-row" data-tier={tier}>
-              <SteamDeckStack3D
-                tier={tier}
-                count={gameState.deckCounts?.[tier] ?? 0}
-                interactive={interactiveBoard}
-                disabled={!interactiveBoard || (humanPlayer?.reserved?.length || 0) >= 3}
-                onClick={() => onReserveCard(null, tier)}
-              />
-              {(gameState.board?.[tier] || []).map((card) => {
-                const isFocused = Object.values(gameState.focusMap || {}).includes(card.id);
-                const affordable = interactiveBoard && canAffordCard(humanPlayer, card);
-                const isNew = fx.newlyDealtIds.includes(card.id);
-                return (
-                  <DevelopmentCard
-                    key={card.id}
-                    card={card}
-                    affordable={affordable}
-                    isFocused={isFocused}
-                    isNew={isNew}
-                    interactive={canInspectTabletop}
-                    onClick={canInspectTabletop ? () => onInspectCard(card, false) : undefined}
-                  />
-                );
-              })}
-            </div>
-          ))}
-        </section>
+        {/* 2. CENTER: 3x5 DEVELOPMENT CARD MARKET ON OPEN VELVET (memoized against 1Hz clock ticks) */}
+        <TabletopMarketZone
+          deckCounts={gameState.deckCounts}
+          board={gameState.board}
+          focusMap={gameState.focusMap}
+          newlyDealtIds={fx.newlyDealtIds}
+          interactiveBoard={interactiveBoard}
+          canInspectTabletop={canInspectTabletop}
+          humanPlayer={humanPlayer}
+          onReserveCard={stableReserveCard}
+          onInspectCard={stableInspectCard}
+        />
 
-        {/* 3. RIGHT-CENTER: VERTICAL 3D STACKED POKER CHIP COLUMN */}
-        <section className="steam-chip-bank-col" aria-label="보석 은행 토큰">
-          {STEAM_TOKEN_ORDER.map((color) => {
-            const count = gameState.gems?.[color] || 0;
-            const picked = selectedGems.filter((c) => c === color).length;
-            return (
-              <PokerChipStack3D
-                key={color}
-                color={color}
-                count={count}
-                selectedCount={picked}
-                interactive={interactiveBoard}
-                disabled={!interactiveBoard}
-                onClick={() => onToggleGemPick(color)}
-                onAutoCancel={
-                  humanPlayer && !humanPlayer.isAi && humanPlayer.autoMode
-                    ? () => onCancelAutoMode()
-                    : null
-                }
-              />
-            );
-          })}
-        </section>
+        {/* 3. RIGHT-CENTER: VERTICAL 3D STACKED POKER CHIP COLUMN (memoized against 1Hz clock ticks) */}
+        <TabletopChipBank
+          gems={gameState.gems}
+          selectedGems={selectedGems}
+          interactiveBoard={interactiveBoard}
+          canAutoCancel={Boolean(humanPlayer && !humanPlayer.isAi && humanPlayer.autoMode)}
+          onToggleGemPick={stableToggleGemPick}
+          onCancelAutoMode={stableCancelAutoMode}
+        />
 
-        {/* 4. FAR-RIGHT: VERTICAL SQUARE NOBLE TILES */}
-        <aside className="steam-nobles-col" aria-label="귀족 타일">
-          {(gameState.nobles || []).map((noble, idx) => (
-            <NobleTile key={noble.id} noble={noble} index={idx} />
-          ))}
-        </aside>
+        {/* 4. FAR-RIGHT: VERTICAL SQUARE NOBLE TILES (memoized against 1Hz clock ticks) */}
+        <TabletopNoblesCol nobles={gameState.nobles} />
       </main>
 
       {/* FLOATING GEM SELECTION CONFIRM BAR */}
@@ -392,6 +477,24 @@ export function TabletopView({
           >
             {gemSelectionHint}
           </span>
+        </div>
+      )}
+
+      {/* PASS TURN BAR (only when zero legal actions exist: empty bank + 3 reserves + 0 affordable cards) */}
+      {canPassTurn && selectedGems.length === 0 && (
+        <div className="floating-gem-bar" role="region" aria-label="턴 패스 안내">
+          <span className="floating-gem-hint is-guide">
+            가능한 보석 채집·카드 구매·킵이 없어 턴을 패스할 수 있습니다.
+          </span>
+          <button
+            type="button"
+            className="floating-confirm-btn"
+            onClick={onPassTurn}
+            data-pass-turn="true"
+          >
+            <SkipForward size={14} style={{ verticalAlign: '-2px', marginRight: '4px' }} />
+            턴 패스
+          </button>
         </div>
       )}
 
@@ -656,9 +759,11 @@ export function TabletopView({
                   className="dock-color-slot"
                   data-dock-color={color}
                   title={`${GEM_META[color].label} · 영구 보너스 ${disc}, 보유 보석 ${chip}`}
+                  aria-label={`${GEM_META[color].label} 영구 할인 ${disc}, 보유 보석 ${chip}`}
                 >
                   <div className={`dock-bonus-card cost-${color} ${disc === 0 ? 'is-zero' : ''} numeric`}>
-                    {disc}
+                    <span className="econ-symbol" aria-hidden="true">{GEM_META[color].symbol}</span>
+                    <span>{disc}</span>
                   </div>
                   <div className="dock-chip-pill">
                     <span className={`dock-chip-circle cost-${color} ${chip === 0 ? 'is-zero' : ''} numeric`}>
@@ -726,7 +831,7 @@ export function TabletopView({
         <div className="dock-utils">
           <button
             type="button"
-            className={`dock-icon-btn ${audio.bgmEnabled ? 'is-active' : 'is-bgm-off'}`}
+            className={`dock-icon-btn dock-audio-dup-btn ${audio.bgmEnabled ? 'is-active' : 'is-bgm-off'}`}
             onClick={audio.handleToggleBgm}
             data-bgm-toggle="true"
             aria-pressed={audio.bgmEnabled && audio.bgmPlaying}
@@ -744,7 +849,7 @@ export function TabletopView({
 
           <button
             type="button"
-            className={`dock-icon-btn ${audio.muted ? '' : 'is-active'}`}
+            className={`dock-icon-btn dock-audio-dup-btn ${audio.muted ? '' : 'is-active'}`}
             onClick={audio.toggleMute}
             data-sfx-toggle="true"
             aria-pressed={!audio.muted}
@@ -756,7 +861,7 @@ export function TabletopView({
 
           <button
             type="button"
-            className={`dock-icon-btn ${audio.showSoundPanel ? 'is-active' : ''}`}
+            className={`dock-icon-btn dock-audio-dup-btn ${audio.showSoundPanel ? 'is-active' : ''}`}
             onClick={() => {
               audio.openSoundPanelAt('dock');
               setShowChronicle(false);
@@ -778,6 +883,7 @@ export function TabletopView({
             }}
             title="길드 연대기 (기록)"
             aria-label="길드 기록 열기"
+            aria-expanded={showChronicle}
           >
             <ScrollText size={18} />
           </button>
@@ -790,6 +896,7 @@ export function TabletopView({
               data-testid="dock-mcp-btn"
               title="MCP AI 에이전트 · 중계 연결 토큰"
               aria-label="MCP 연결 정보 열기"
+              aria-expanded={showMcpDrawer}
             >
               <Bot size={18} />
             </button>
@@ -855,7 +962,7 @@ export function TabletopView({
             }
           }}
         >
-          <div className="steam-modal-card dock-confirm-modal">
+          <div ref={confirmDialogRef} tabIndex={-1} className="steam-modal-card dock-confirm-modal">
             <div className="modal-header-row">
               <h2 className="modal-title">
                 {showRestartConfirm ? '새 게임 다시 시작' : '설정 화면으로 돌아가기'}
@@ -937,30 +1044,34 @@ export function TabletopView({
 
       {/* ELABORATE VICTORY CEREMONY OVERLAY */}
       {gameState.status === 'finished' && (
-        <VictoryModal
-          key={`${gameState.roomId || 'match'}-${gameState.winner?.id || 'win'}-${gameState.turnSequence || 0}`}
-          winner={gameState.winner}
-          winners={gameState.winners || []}
-          players={players}
-          myId={playerId}
-          muted={audio.muted}
-          lastSavedMatchId={gameState.lastSavedMatchId}
-          onOpenReplay={(mid) => onOpenReplayArchive(mid)}
-          onRestart={canControlActiveRoom ? onEndOfGameRestart : undefined}
-          onReturnHome={onReturnHomeFromVictory}
-        />
+        <Suspense fallback={null}>
+          <LazyVictoryModal
+            key={`${gameState.roomId || 'match'}-${gameState.matchEpoch || 1}-${gameState.winner?.id || 'win'}`}
+            winner={gameState.winner}
+            winners={gameState.winners || []}
+            players={players}
+            myId={playerId}
+            muted={audio.muted}
+            lastSavedMatchId={gameState.lastSavedMatchId}
+            onOpenReplay={(mid) => onOpenReplayArchive(mid)}
+            onRestart={canControlActiveRoom ? onEndOfGameRestart : undefined}
+            onReturnHome={onResetLocalTable || onReturnHomeFromVictory}
+          />
+        </Suspense>
       )}
 
       {/* MCP AI AGENT & COMMENTATOR CONNECTION DRAWER */}
       {showMcpDrawer && mcpRoomInfo && (
-        <McpConnectDrawer
-          mcpInfo={mcpRoomInfo}
-          players={players}
-          shareOrigin={shareOrigin}
-          gameStatus={gameState.status}
-          onStartMatch={onStartPartyGame}
-          onClose={() => setShowMcpDrawer(false)}
-        />
+        <Suspense fallback={null}>
+          <LazyMcpConnectDrawer
+            mcpInfo={mcpRoomInfo}
+            players={players}
+            shareOrigin={shareOrigin}
+            gameStatus={gameState.status}
+            onStartMatch={onStartPartyGame}
+            onClose={() => setShowMcpDrawer(false)}
+          />
+        </Suspense>
       )}
 
       {/* MATCH REPLAY & STRATEGIC ANALYSIS MODAL */}

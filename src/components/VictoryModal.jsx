@@ -11,6 +11,11 @@ import {
   playVictoryTallyTick,
   playVictoryTallyComplete,
 } from '../utils/soundFx';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
+
+const MAX_ACTIVE_SPARKS = 220;
+const MAX_ACTIVE_FLASHES = 10;
+const PERIODIC_FIREWORKS_DURATION_MS = 25000;
 
 /**
  * Full-viewport 2D canvas rendering shimmering tumbling gold-leaf flakes
@@ -63,19 +68,23 @@ function VictoryCelebrationCanvas({ finaleBurstTrigger = 0 }) {
     const flashes = [];
 
     const spawnBurst = (xNorm, yNorm, paletteIdx = 0, sparkCount = 32, radius = 108) => {
+      if (sparks.length >= MAX_ACTIVE_SPARKS) return;
       const cx = xNorm * width;
       const cy = yNorm * height;
       const colors = FIREWORK_PALETTE[paletteIdx % FIREWORK_PALETTE.length];
-      flashes.push({
-        x: cx,
-        y: cy,
-        radius: radius * 0.68,
-        age: 0,
-        maxAge: 0.44,
-        color: colors[0],
-      });
-      for (let i = 0; i < sparkCount; i += 1) {
-        const angle = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+      if (flashes.length < MAX_ACTIVE_FLASHES) {
+        flashes.push({
+          x: cx,
+          y: cy,
+          radius: radius * 0.68,
+          age: 0,
+          maxAge: 0.44,
+          color: colors[0],
+        });
+      }
+      const allowedSparks = Math.min(sparkCount, MAX_ACTIVE_SPARKS - sparks.length);
+      for (let i = 0; i < allowedSparks; i += 1) {
+        const angle = (i / Math.max(1, allowedSparks)) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
         const speed = (0.48 + Math.random() * 0.72) * radius * 2.2;
         sparks.push({
           x: cx,
@@ -168,38 +177,40 @@ function VictoryCelebrationCanvas({ finaleBurstTrigger = 0 }) {
       [0.24, 0.2],
       [0.76, 0.2],
     ];
+    const mountTime = performance.now();
     const periodicTimer = window.setInterval(() => {
       if (document.hidden) return;
+      if (performance.now() - mountTime > PERIODIC_FIREWORKS_DURATION_MS) {
+        window.clearInterval(periodicTimer);
+        return;
+      }
+      if (sparks.length >= MAX_ACTIVE_SPARKS - 28) return;
       const [ax, ay] = sideAnchors[periodicIdx % sideAnchors.length];
       spawnBurst(
         ax + (Math.random() - 0.5) * 0.06,
         ay + (Math.random() - 0.5) * 0.06,
         periodicIdx,
-        28,
-        98
+        24,
+        96
       );
       periodicIdx += 1;
-    }, 1350);
+    }, 1500);
 
     let rafId = 0;
-    let frameTimerId = 0;
     let disposed = false;
     let lastTime = performance.now();
     const startTime = lastTime;
-
-    const scheduleNext = () => {
-      if (disposed) return;
-      frameTimerId = window.setTimeout(() => {
-        if (disposed) return;
-        rafId = window.requestAnimationFrame(frame);
-      }, 22);
-    };
 
     const frame = (now) => {
       if (disposed) return;
       if (document.hidden) {
         lastTime = now;
-        scheduleNext();
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+      // Clean vsync-aligned ~40fps pacing without nested setTimeout stutter
+      if (now - lastTime < 22) {
+        rafId = window.requestAnimationFrame(frame);
         return;
       }
       const rawDt = (now - lastTime) / 1000;
@@ -281,7 +292,7 @@ function VictoryCelebrationCanvas({ finaleBurstTrigger = 0 }) {
         drawLeaf(leaf, elapsedSec);
       }
 
-      scheduleNext();
+      rafId = window.requestAnimationFrame(frame);
     };
 
     rafId = window.requestAnimationFrame(frame);
@@ -289,7 +300,6 @@ function VictoryCelebrationCanvas({ finaleBurstTrigger = 0 }) {
     return () => {
       disposed = true;
       window.cancelAnimationFrame(rafId);
-      window.clearTimeout(frameTimerId);
       window.removeEventListener('resize', resize);
       burstTimers.forEach((id) => window.clearTimeout(id));
       window.clearInterval(periodicTimer);
@@ -318,9 +328,16 @@ export function VictoryModal({
   onRestart,
   onReturnHome,
 }) {
+  const dialogRef = useDialogFocusTrap(true);
   const plan = useMemo(() => buildVictoryTallyPlan(winner, players, winners), [winner, players, winners]);
   const isHumanWinner = Boolean(myId && plan.coWinnerIds?.has(myId));
   const winnerPortrait = getPlayerPortrait(plan.winner, plan.winnerSeatIndex);
+  const tallySignature = `${plan.winner?.id || ''}:${plan.totalPoints}:${plan.cardCount}:${isHumanWinner ? 1 : 0}`;
+  const completedTallySigRef = useRef(null);
+  const planRef = useRef(plan);
+  useEffect(() => {
+    planRef.current = plan;
+  }, [plan]);
 
   const [displayPoints, setDisplayPoints] = useState(0);
   const [tallyDone, setTallyDone] = useState(plan.totalPoints === 0);
@@ -331,34 +348,40 @@ export function VictoryModal({
     mutedRef.current = muted;
   }, [muted]);
 
-  // Run the ceremonial point tally (0 -> totalPoints) with ascending musical ticks & finale chord
+  // Run the ceremonial point tally once per finished match signature (immune to post-finish state re-broadcasts)
   useEffect(() => {
+    if (completedTallySigRef.current === tallySignature) {
+      return undefined;
+    }
+    const activePlan = planRef.current;
     const timers = [];
 
-    if (plan.totalPoints === 0) {
+    if (activePlan.totalPoints === 0) {
+      completedTallySigRef.current = tallySignature;
       return undefined;
     }
 
-    plan.stepDelaysMs.forEach((delayMs, idx) => {
+    activePlan.stepDelaysMs.forEach((delayMs, idx) => {
       const stepValue = idx + 1;
       const t = window.setTimeout(() => {
         setDisplayPoints(stepValue);
-        playVictoryTallyTick(mutedRef.current, stepValue, plan.totalPoints);
+        playVictoryTallyTick(mutedRef.current, stepValue, activePlan.totalPoints);
       }, delayMs);
       timers.push(t);
     });
 
     const doneTimer = window.setTimeout(() => {
+      completedTallySigRef.current = tallySignature;
       setTallyDone(true);
       setFinaleTrigger((n) => n + 1);
       playVictoryTallyComplete(mutedRef.current, isHumanWinner);
-    }, plan.completeAtMs);
+    }, activePlan.completeAtMs);
     timers.push(doneTimer);
 
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
     };
-  }, [plan, isHumanWinner]);
+  }, [tallySignature, isHumanWinner]);
 
   return (
     <div
@@ -379,7 +402,11 @@ export function VictoryModal({
       <VictoryCelebrationCanvas finaleBurstTrigger={finaleTrigger} />
 
       {/* Layer 3: Gilded Renaissance Victory Ceremony Card */}
-      <div className={`victory-modal-card is-ceremony ${tallyDone ? 'is-tally-complete' : ''}`}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`victory-modal-card is-ceremony ${tallyDone ? 'is-tally-complete' : ''}`}
+      >
         {/* Spotlighted Winner Portrait Stage */}
         <div className="victory-portrait-stage">
           <div className="victory-sunburst-rays" aria-hidden="true" />

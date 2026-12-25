@@ -201,12 +201,17 @@ export function executeAutoMove(
       res = game.reserveCard(playerId, move.cardId, move.tier);
       break;
     case 'pass':
-      game.endTurn();
-      res = { success: true };
+      res = typeof game.passTurn === 'function' ? game.passTurn(playerId) : { success: false };
+      if (!res?.success && game.status === 'playing' && game.getCurrentPlayer()?.id === playerId) {
+        const visitedNobles = game.endTurn() || [];
+        res = { success: true, action: { type: 'pass' }, visitedNobles };
+      }
       break;
-    default:
-      game.endTurn();
-      res = { success: true };
+    default: {
+      const visitedNobles = game.endTurn() || [];
+      res = { success: true, action: { type: 'pass' }, visitedNobles };
+      break;
+    }
   }
 
   // If move failed unexpectedly, resolve any pending excess-gem return before advancing turn so match never loops

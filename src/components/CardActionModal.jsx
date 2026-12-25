@@ -2,6 +2,7 @@ import { X, ShoppingBag, Bookmark } from 'lucide-react';
 import { DevelopmentCard, FacetedGemSvg } from './SplendorVisuals';
 import { GEM_META } from '../utils/gemMeta';
 import { getCardPaymentBreakdown } from '../utils/cardEconomy';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 
 export function CardActionModal({
   card,
@@ -12,6 +13,7 @@ export function CardActionModal({
   onReserve,
   onClose,
 }) {
+  const dialogRef = useDialogFocusTrap(true);
   const { items, goldNeeded, affordable } = getCardPaymentBreakdown(player, card);
   const canReserveMore = !fromReserved && (player?.reserved?.length || 0) < 3;
 
@@ -25,7 +27,7 @@ export function CardActionModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="steam-modal-card card-action-modal">
+      <div ref={dialogRef} tabIndex={-1} className="steam-modal-card card-action-modal">
         <div className="modal-header-row">
           <h2 className="modal-title">
             {fromReserved ? '킵한 개발 카드' : `${card.level}단계 개발 카드`} · {GEM_META[card.color]?.label}

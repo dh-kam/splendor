@@ -344,3 +344,156 @@ test('End-to-end Socket.IO & HTTP adversarial security suite', async () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Production ops & sync hardening: /api/* CORS+OPTIONS, stale session cleanup, local-table reset & TV masking, expectedTurnSequence, and non-deadlocking close()/readyz', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splendor-ops-sec-'));
+  const srv = createSplendorServer({
+    port: 0,
+    replayDir: tempDir,
+    corsOrigin: 'https://appassets.androidplatform.net',
+  });
+  await new Promise((resolve) => srv.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.httpServer.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const sockets = [];
+  const connectClient = () =>
+    new Promise((resolve, reject) => {
+      const s = ioc(baseUrl, { transports: ['websocket'], forceNew: true, reconnection: false });
+      s.once('connect', () => resolve(s));
+      s.once('connect_error', reject);
+    });
+
+  try {
+    // 1. Express /api/* emits CORS headers & handles OPTIONS preflight (204, not 404!)
+    const preflight = await fetch(`${baseUrl}/api/agents/verify`, {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://appassets.androidplatform.net',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(
+      preflight.headers.get('access-control-allow-origin'),
+      'https://appassets.androidplatform.net'
+    );
+
+    const apiGet = await fetch(`${baseUrl}/api/replays`, {
+      headers: { origin: 'https://appassets.androidplatform.net' },
+    });
+    assert.equal(apiGet.status, 200);
+    assert.equal(
+      apiGet.headers.get('access-control-allow-origin'),
+      'https://appassets.androidplatform.net'
+    );
+
+    // 2. Creating a second party room on the same socket detaches stale socketId from the first room
+    const churnSock = await connectClient();
+    sockets.push(churnSock);
+    const firstParty = await emitWithAck(churnSock, 'create-party-room', {
+      playerId: 'churn_p1',
+      name: 'Churner',
+    });
+    assert.equal(firstParty.ok, true);
+    const firstRoom = srv.roomManager.getPartyRoomByCode(firstParty.roomCode);
+    assert.ok(firstRoom);
+
+    const secondParty = await emitWithAck(churnSock, 'create-party-room', {
+      playerId: 'churn_p1',
+      name: 'Churner',
+    });
+    assert.equal(secondParty.ok, true);
+    // First room had no other players and lost its host socket -> either closed or session socketId cleared!
+    const firstRoomAfter = srv.roomManager.getPartyRoomByCode(firstParty.roomCode);
+    if (firstRoomAfter) {
+      for (const sess of firstRoomAfter.sessions.values()) {
+        assert.notEqual(sess.socketId, churnSock.id);
+      }
+    }
+
+    // 3. Local Mobile -> Local TV transition clears player session (zero reserved-card leak) & reset-local-table restores lobby
+    const dualSock = await connectClient();
+    const peerSock = await connectClient();
+    sockets.push(dualSock, peerSock);
+
+    assert.equal((await emitWithAck(dualSock, 'join-game', { playerId: 'dual_p1', name: 'Phone1' })).ok, true);
+    assert.equal((await emitWithAck(peerSock, 'join-game', { playerId: 'dual_p2', name: 'Phone2' })).ok, true);
+
+    const localRoom = srv.roomManager.getLocalRoom();
+    localRoom.game.start();
+    localRoom.game.players[0].reserved.push({
+      id: 'private_local_card',
+      level: 3,
+      color: 'red',
+      points: 5,
+      cost: { white: 7 },
+    });
+
+    // Switch dualSock from Mobile -> TV view: must NOT receive unmasked private_local_card!
+    const receivedTvStates = [];
+    const onTvState = (st) => {
+      if (st?.status === 'playing') receivedTvStates.push(st);
+    };
+    dualSock.on('state-update', onTvState);
+    dualSock.emit('register-tv', {});
+    await new Promise((r) => setTimeout(r, 80));
+    dualSock.off('state-update', onTvState);
+    assert.ok(receivedTvStates.length >= 1, 'TV must receive playing state');
+    for (const st of receivedTvStates) {
+      assert.equal(st.players[0].reserved[0].id, 'secret', 'TV view must never leak mobile reserved cards');
+    }
+
+    // Finish local match, then reset-local-table restores clean empty lobby in production
+    localRoom.game.status = 'finished';
+    const resetAck = await emitWithAck(dualSock, 'reset-local-table', { explicitConfirm: true });
+    assert.equal(resetAck.ok, true);
+    assert.equal(localRoom.game.status, 'lobby');
+    assert.equal(localRoom.game.players.length, 0);
+
+    // 4. Stale expectedTurnSequence / expectedMatchEpoch action is rejected cleanly
+    const sbSock = await connectClient();
+    sockets.push(sbSock);
+    const sbAck = await emitWithAck(sbSock, 'start-sandbox', {
+      roomId: 'sec_turn_guard',
+      mode: 'pve',
+      count: 2,
+      playerId: 'p_guard_seq',
+      playerName: 'Guard',
+    });
+    assert.equal(sbAck.ok, true);
+    const sbRoom = srv.roomManager.getRoom('sandbox:sec_turn_guard');
+    const seqBefore = sbRoom.game.turnSequence;
+    const staleErr = waitForEvent(sbSock, 'error-message');
+    sbSock.emit('take-gems', {
+      playerId: 'p_guard_seq',
+      colors: ['white', 'blue', 'green'],
+      expectedTurnSequence: seqBefore + 99,
+      expectedMatchEpoch: sbRoom.matchEpoch,
+    });
+    await staleErr;
+    assert.equal(sbRoom.game.turnSequence, seqBefore);
+
+    // 5. Malformed JSON on /mcp returns JSON-RPC 400 (never text/html)
+    const badJsonRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: '{invalid-json',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.ok((badJsonRes.headers.get('content-type') || '').includes('application/json'));
+
+    // 6. /readyz is 200 while live and close() completes promptly without deadlocking
+    const readyLive = await fetch(`${baseUrl}/readyz`);
+    assert.equal(readyLive.status, 200);
+  } finally {
+    for (const s of sockets) s.disconnect();
+    const closeStart = Date.now();
+    await srv.close();
+    assert.ok(Date.now() - closeStart < 4000, 'srv.close() must not deadlock');
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

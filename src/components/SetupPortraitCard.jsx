@@ -2,12 +2,19 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { TurnGlowBorder } from './TurnGlowBorder';
 
+function shouldEnablePortraitVideo() {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  if (navigator.connection?.saveData) return false;
+  if ((window.innerWidth || 0) <= 760) return false;
+  return true;
+}
+
 /**
  * Title-screen merchant portrait card.
  * Renders a crisp static portrait by default (zero CSS zoom/scale).
- * When spotlighted (by rotation or deliberate hover), smoothly plays the merchant's
- * seamless gesture video (starting & ending on the exact static portrait pose),
- * then returns seamlessly to the static photograph without compositor flicker.
+ * When spotlighted (by rotation or deliberate hover), mounts and plays only
+ * the active merchant's gesture video (avoiding 4+ concurrent MediaCodec decoders).
  */
 export const SetupPortraitCard = memo(function SetupPortraitCard({
   seat,
@@ -27,9 +34,9 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
   const videoRef = useRef(null);
   const completedRef = useRef(false);
   const hoverTimerRef = useRef(null);
-  const resetSeekTimerRef = useRef(null);
   const onSpotlightCompleteRef = useRef(onSpotlightComplete);
   const [videoPlaying, setVideoPlaying] = useState(false);
+  const [allowVideo] = useState(() => shouldEnablePortraitVideo());
 
   useEffect(() => {
     onSpotlightCompleteRef.current = onSpotlightComplete;
@@ -38,42 +45,21 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
   useEffect(() => {
     return () => {
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-      if (resetSeekTimerRef.current) clearTimeout(resetSeekTimerRef.current);
     };
   }, []);
 
-  const hasVideo = Boolean(seat.videoSrc);
-  const showVideo = isSpotlight && hasVideo && videoPlaying;
+  const hasVideo = Boolean(seat.videoSrc) && allowVideo;
+  const shouldMountVideo = isSpotlight && hasVideo;
+  const showVideo = shouldMountVideo && videoPlaying;
 
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !hasVideo) return undefined;
-
-    if (resetSeekTimerRef.current) {
-      clearTimeout(resetSeekTimerRef.current);
-      resetSeekTimerRef.current = null;
-    }
-
     if (!isSpotlight) {
-      video.pause();
-      // Wait for opacity fade-out (220ms) before rewinding so no jumped frame flashes
-      resetSeekTimerRef.current = setTimeout(() => {
-        resetSeekTimerRef.current = null;
-        try {
-          video.currentTime = 0;
-        } catch {
-          // Ignore seek errors before metadata is loaded
-        }
-      }, 240);
       return undefined;
     }
 
     completedRef.current = false;
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-    if (reducedMotion) {
+    if (!hasVideo) {
       const holdTimer = setTimeout(() => {
         if (!completedRef.current) {
           completedRef.current = true;
@@ -83,19 +69,14 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
       return () => clearTimeout(holdTimer);
     }
 
-    try {
-      if (video.currentTime > 0.05) {
-        video.currentTime = 0;
+    const video = videoRef.current;
+    if (video) {
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          // Autoplay policy fallback: keep spotlight clean and advance
+        });
       }
-    } catch {
-      // Ignore seek errors before metadata is loaded
-    }
-
-    const playPromise = video.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        // Autoplay policy fallback: still keep spotlight clean and advance
-      });
     }
 
     // Safety fallback so spotlight rotation never stalls even if media fails
@@ -109,23 +90,21 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
 
     return () => {
       clearTimeout(fallbackTimer);
+      setVideoPlaying(false);
+      if (video) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {
+          // Ignore teardown errors
+        }
+      }
     };
   }, [isSpotlight, hasVideo, seatIndex]);
 
   const handleVideoEnded = () => {
     setVideoPlaying(false);
-    if (resetSeekTimerRef.current) clearTimeout(resetSeekTimerRef.current);
-    resetSeekTimerRef.current = setTimeout(() => {
-      resetSeekTimerRef.current = null;
-      const video = videoRef.current;
-      if (video) {
-        try {
-          video.currentTime = 0;
-        } catch {
-          // Ignore seek errors
-        }
-      }
-    }, 240);
     if (!completedRef.current) {
       completedRef.current = true;
       onSpotlightCompleteRef.current?.(seatIndex);
@@ -183,15 +162,16 @@ export const SetupPortraitCard = memo(function SetupPortraitCard({
           className="setup-seat-portrait"
         />
 
-        {hasVideo && (
+        {shouldMountVideo && (
           <video
             ref={videoRef}
             className={`setup-seat-video ${showVideo ? 'is-visible' : ''}`}
             src={seat.videoSrc}
             poster={seat.img}
+            autoPlay
             muted
             playsInline
-            preload="auto"
+            preload="metadata"
             aria-hidden="true"
             onPlaying={() => setVideoPlaying(true)}
             onPause={() => setVideoPlaying(false)}
