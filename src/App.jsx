@@ -388,6 +388,15 @@ export default function App() {
       if (sessionToken) saveStoredSessionToken('local', sessionToken);
     };
 
+    const onSandboxSessionToken = ({ roomId: tokRoomId, sessionToken } = {}) => {
+      if (!sessionToken) return;
+      const scopeId =
+        typeof tokRoomId === 'string' && tokRoomId.startsWith('sandbox:')
+          ? tokRoomId.slice('sandbox:'.length)
+          : sandboxRoomIdRef.current;
+      saveStoredSessionToken(`sandbox_${scopeId}`, sessionToken);
+    };
+
     const onPartyRoomMissing = ({ roomCode: missingCode } = {}) => {
       clearPendingAction();
       showToast(
@@ -406,16 +415,22 @@ export default function App() {
       } else if (mode === 'sandbox') {
         if (prevStateRef.current?.roomId === 'victory_demo') return;
         if (startingSandboxRef.current && pendingSandboxStartPayloadRef.current) {
-          socket.emit('start-sandbox', pendingSandboxStartPayloadRef.current);
+          socket.emit('start-sandbox', {
+            ...pendingSandboxStartPayloadRef.current,
+            sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`),
+          });
         } else {
+          const sandboxToken = getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`);
           socket.emit('register-sandbox', {
             playerId: playerIdRef.current,
             roomId: sandboxRoomIdRef.current,
+            sessionToken: sandboxToken,
           });
           if (pendingAutoCancelRef.current) {
             socket.emit('cancel-auto-mode', {
               playerId: playerIdRef.current,
               roomId: sandboxRoomIdRef.current,
+              sessionToken: sandboxToken,
             });
           }
         }
@@ -495,6 +510,7 @@ export default function App() {
     socket.on('party-room-created', onPartyRoomCreated);
     socket.on('party-session-token', onPartySessionToken);
     socket.on('local-session-token', onLocalSessionToken);
+    socket.on('sandbox-session-token', onSandboxSessionToken);
     socket.on('party-room-missing', onPartyRoomMissing);
     socket.on('agent-room-created', onAgentRoomCreated);
     socket.on('room-mcp-info', onRoomMcpInfo);
@@ -509,6 +525,7 @@ export default function App() {
       socket.off('party-room-created', onPartyRoomCreated);
       socket.off('party-session-token', onPartySessionToken);
       socket.off('local-session-token', onLocalSessionToken);
+      socket.off('sandbox-session-token', onSandboxSessionToken);
       socket.off('party-room-missing', onPartyRoomMissing);
       socket.off('agent-room-created', onAgentRoomCreated);
       socket.off('room-mcp-info', onRoomMcpInfo);
@@ -536,7 +553,11 @@ export default function App() {
         skipNextRegisterSandboxRef.current = false;
         return;
       }
-      socket.emit('register-sandbox', { playerId, roomId: sandboxRoomId });
+      socket.emit('register-sandbox', {
+        playerId,
+        roomId: sandboxRoomId,
+        sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomId}`),
+      });
     }
   }, [viewMode, partyRoomCode, playerId, sandboxRoomId, initialRoute.autostart, initialRoute.victoryDemo]);
 
@@ -591,6 +612,7 @@ export default function App() {
       count,
       playerId,
       playerName: cleanName,
+      sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomId}`),
       seatAssignments,
       trigger: 'new-match-from-lobby',
     };
@@ -599,7 +621,14 @@ export default function App() {
     viewModeRef.current = 'sandbox';
     setViewMode('sandbox');
     if (USE_LOCAL_TRANSPORT || socket.connected) {
-      socket.emit('start-sandbox', payload);
+      socket.emit('start-sandbox', payload, (ack) => {
+        if (ack && ack.ok === false) {
+          startingSandboxRef.current = false;
+          pendingSandboxStartPayloadRef.current = null;
+          viewModeRef.current = 'selector';
+          setViewMode('selector');
+        }
+      });
     } else {
       socket.connect();
     }
@@ -620,7 +649,12 @@ export default function App() {
     setReturnSelection({ ...EMPTY_RETURN_SELECTION });
     setInspectCard(null);
     setViewMode('player');
-    socket.emit('create-party-room', { playerId, name: cleanName });
+    socket.emit('create-party-room', { playerId, name: cleanName }, (ack) => {
+      if (ack && ack.ok === false) {
+        viewModeRef.current = 'selector';
+        setViewMode('selector');
+      }
+    });
   };
 
   const handleJoinPartyRoom = (rawCode = joinRoomInput) => {
@@ -807,13 +841,22 @@ export default function App() {
     });
 
     setViewMode('agent');
-    socket.emit('create-agent-room', {
-      playerId,
-      name: cleanName,
-      seats: preparedSeats,
-      agentTurnDurationMs: agentTimeoutMs,
-      autoStart: false,
-    });
+    socket.emit(
+      'create-agent-room',
+      {
+        playerId,
+        name: cleanName,
+        seats: preparedSeats,
+        agentTurnDurationMs: agentTimeoutMs,
+        autoStart: false,
+      },
+      (ack) => {
+        if (ack && ack.ok === false) {
+          viewModeRef.current = 'selector';
+          setViewMode('selector');
+        }
+      }
+    );
   };
 
   const handleOpenMcpDrawer = () => {
@@ -843,6 +886,7 @@ export default function App() {
         count: 3,
         playerId,
         playerName: playerName.trim() || '베네치아 상인',
+        sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomId}`),
         trigger: 'new-match-from-lobby',
       });
     }
@@ -879,9 +923,12 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
       if (e.key === 'Escape') {
+        if (inspectCard) setInspectCard(null);
         if (showSoundPanel) setShowSoundPanel(false);
         if (showChronicle) setShowChronicle(false);
         if (showAgentSettings) setShowAgentSettings(false);
+        if (showMcpDrawer) setShowMcpDrawer(false);
+        if (showPartyQrModal) setShowPartyQrModal(false);
         if (confirmRestart) setConfirmRestart(false);
         if (confirmExit) setConfirmExit(false);
         return;
@@ -1054,6 +1101,7 @@ export default function App() {
         paused: desiredPaused,
         playerId: humanPlayer.id,
         roomId: sandboxRoomIdRef.current,
+        sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`),
       },
       (ack) => {
         if (!ack?.ok && lastPauseEmitRef.current === emitKey) {
@@ -1111,6 +1159,10 @@ export default function App() {
     const cancelPayload = {
       playerId: targetPlayerId,
       roomId: viewModeRef.current === 'sandbox' ? sandboxRoomIdRef.current : undefined,
+      sessionToken:
+        viewModeRef.current === 'sandbox'
+          ? getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`)
+          : undefined,
     };
 
     const optimisticNowMs = clockNow + serverClockOffset;
@@ -1151,6 +1203,7 @@ export default function App() {
         socket.emit('register-sandbox', {
           playerId: playerIdRef.current,
           roomId: sandboxRoomIdRef.current,
+          sessionToken: getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`),
         });
         setTimeout(() => {
           if (pendingAutoCancelRef.current) {
@@ -1358,6 +1411,10 @@ export default function App() {
       explicitConfirm: true,
       roomCode: activeRoomCode || undefined,
       roomId: viewMode === 'sandbox' ? sandboxRoomIdRef.current : undefined,
+      sessionToken:
+        viewMode === 'sandbox'
+          ? getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`)
+          : undefined,
       playerId,
       hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
     });
@@ -1376,6 +1433,10 @@ export default function App() {
       explicitConfirm: true,
       roomCode: activeRoomCode || undefined,
       roomId: viewMode === 'sandbox' ? sandboxRoomIdRef.current : undefined,
+      sessionToken:
+        viewMode === 'sandbox'
+          ? getStoredSessionToken(`sandbox_${sandboxRoomIdRef.current}`)
+          : undefined,
       playerId,
       hostToken: mcpRoomInfo?.hostToken || getStoredHostToken(activeRoomCode) || undefined,
     });
@@ -1555,6 +1616,7 @@ export default function App() {
         onConfirmGems={handleConfirmGems}
         onBuyCard={handleBuyCard}
         onReserveCard={handleReserveCard}
+        onInspectCard={handleInspectCard}
         onAdjustReturnColor={adjustReturnColor}
         onSubmitGemReturn={handleSubmitGemReturn}
         onRestartEndOfGame={handleEndOfGameRestart}

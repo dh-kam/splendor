@@ -36,6 +36,16 @@ export function useAudioSettings() {
   const [soundPanelPlacement, setSoundPanelPlacement] = useState('corner'); // 'corner' | 'dock'
 
   const mutedRef = useRef(muted);
+  const showSoundPanelRef = useRef(showSoundPanel);
+  const soundPanelPlacementRef = useRef(soundPanelPlacement);
+
+  useEffect(() => {
+    showSoundPanelRef.current = showSoundPanel;
+  }, [showSoundPanel]);
+
+  useEffect(() => {
+    soundPanelPlacementRef.current = soundPanelPlacement;
+  }, [soundPanelPlacement]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -137,8 +147,16 @@ export function useAudioSettings() {
   }, []);
 
   const openSoundPanelAt = useCallback((placement = 'corner') => {
+    if (showSoundPanelRef.current && soundPanelPlacementRef.current !== placement) {
+      soundPanelPlacementRef.current = placement;
+      setSoundPanelPlacement(placement);
+      return;
+    }
+    const nextOpen = !showSoundPanelRef.current;
+    showSoundPanelRef.current = nextOpen;
+    soundPanelPlacementRef.current = placement;
     setSoundPanelPlacement(placement);
-    setShowSoundPanel((v) => !v);
+    setShowSoundPanel(nextOpen);
   }, []);
 
   return {

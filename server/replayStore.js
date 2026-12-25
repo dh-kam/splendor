@@ -8,6 +8,115 @@ import { computeCardPayment, countTotalGems, GEM_COLORS } from './legalActions.j
 
 const MATCH_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const DEFAULT_MAX_REPLAYS = 200;
+const DEFAULT_CACHE_SIZE = 32;
+
+function sanitizeAgentMetaForPublic(meta) {
+  if (!meta || typeof meta !== 'object') return null;
+  const clean = { ...meta };
+  delete clean.customDirective;
+  return clean;
+}
+
+/**
+ * Strips sensitive room identifiers and persistent playerIds from replay index summaries
+ * so public /api/replays listings never leak live sandbox roomIds, private friend roomCodes,
+ * or reusable localStorage playerIds.
+ */
+export function sanitizeReplaySummary(summary) {
+  if (!summary || typeof summary !== 'object') return summary;
+  const idMap = new Map();
+  const mapId = (rawId) => {
+    if (typeof rawId !== 'string' || !rawId) return rawId;
+    if (!idMap.has(rawId)) idMap.set(rawId, `seat_${idMap.size + 1}`);
+    return idMap.get(rawId);
+  };
+  const players = Array.isArray(summary.players)
+    ? summary.players.map((p) => ({
+        ...p,
+        id: mapId(p?.id),
+      }))
+    : [];
+  const winner = summary.winner
+    ? {
+        ...summary.winner,
+        id: mapId(summary.winner.id),
+      }
+    : null;
+  return {
+    ...summary,
+    roomCode: summary.mode === 'agent' ? summary.roomCode || null : null,
+    winner,
+    players,
+  };
+}
+
+/**
+ * Produces a public-safe copy of a full match replay JSON:
+ * - Removes internal `roomId` (`sandbox:sb_...`) and private friend `roomCode`
+ * - Remaps all persistent `playerId`s consistently to match-local `seat_1`..`seat_4` IDs
+ * - Strips untrusted `agentMeta.customDirective` strings
+ */
+export function sanitizeReplayForPublic(replay) {
+  if (!replay || typeof replay !== 'object') return replay;
+  const idMap = new Map();
+  const mapId = (rawId) => {
+    if (typeof rawId !== 'string' || !rawId) return rawId;
+    if (!idMap.has(rawId)) idMap.set(rawId, `seat_${idMap.size + 1}`);
+    return idMap.get(rawId);
+  };
+
+  // Seed deterministic seat order from initialPlayers first
+  for (const p of replay.initialPlayers || []) {
+    if (p?.id) mapId(p.id);
+  }
+  for (const p of replay.finalStandings || []) {
+    if (p?.id) mapId(p.id);
+  }
+
+  const sanitizePlayerRef = (p) =>
+    p && typeof p === 'object'
+      ? {
+          ...p,
+          id: mapId(p.id),
+          ...(p.agentMeta !== undefined ? { agentMeta: sanitizeAgentMetaForPublic(p.agentMeta) } : {}),
+        }
+      : p;
+
+  const sanitizeSnapshot = (snap) =>
+    snap && typeof snap === 'object'
+      ? {
+          ...snap,
+          id: mapId(snap.id),
+          ...(snap.agentMeta !== undefined ? { agentMeta: sanitizeAgentMetaForPublic(snap.agentMeta) } : {}),
+        }
+      : snap;
+
+  return {
+    ...replay,
+    roomId: null,
+    roomCode: replay.mode === 'agent' ? replay.roomCode || null : null,
+    initialPlayers: Array.isArray(replay.initialPlayers)
+      ? replay.initialPlayers.map(sanitizePlayerRef)
+      : [],
+    finalStandings: Array.isArray(replay.finalStandings)
+      ? replay.finalStandings.map(sanitizePlayerRef)
+      : [],
+    winner: replay.winner ? sanitizePlayerRef(replay.winner) : null,
+    winners: Array.isArray(replay.winners) ? replay.winners.map(sanitizePlayerRef) : undefined,
+    turns: Array.isArray(replay.turns)
+      ? replay.turns.map((t) => ({
+          ...t,
+          actorId: mapId(t.actorId),
+          ...(t.agentMeta !== undefined ? { agentMeta: sanitizeAgentMetaForPublic(t.agentMeta) } : {}),
+          preActor: sanitizeSnapshot(t.preActor),
+          postActor: sanitizeSnapshot(t.postActor),
+          standingsSnapshot: Array.isArray(t.standingsSnapshot)
+            ? t.standingsSnapshot.map((s) => ({ ...s, id: mapId(s.id) }))
+            : [],
+        }))
+      : [],
+  };
+}
 
 export function isValidMatchId(matchId) {
   return typeof matchId === 'string' && MATCH_ID_RE.test(matchId);
@@ -542,10 +651,37 @@ export function analyzeMatchReplay(replay) {
  * Local persistent JSON store for completed Splendor matches (`data/replays/`).
  */
 export class ReplayStore {
-  constructor(baseDir = process.env.REPLAY_DIR || path.resolve(process.cwd(), 'data/replays'), { maxReplays = DEFAULT_MAX_REPLAYS } = {}) {
+  constructor(
+    baseDir = process.env.REPLAY_DIR || path.resolve(process.cwd(), 'data/replays'),
+    { maxReplays = DEFAULT_MAX_REPLAYS, maxCacheEntries = DEFAULT_CACHE_SIZE } = {}
+  ) {
     this.baseDir = path.resolve(baseDir);
     this.maxReplays = maxReplays;
+    this.maxCacheEntries = maxCacheEntries;
+    this.matchCache = new Map();
+    this.publicAnalysisCache = new Map();
+    this.indexCache = null;
     this.ensureDir();
+  }
+
+  setCached(cacheMap, key, value) {
+    if (cacheMap.has(key)) cacheMap.delete(key);
+    cacheMap.set(key, value);
+    if (cacheMap.size > this.maxCacheEntries) {
+      const oldestKey = cacheMap.keys().next().value;
+      cacheMap.delete(oldestKey);
+    }
+  }
+
+  invalidateCaches(matchId = null) {
+    this.indexCache = null;
+    if (matchId) {
+      this.matchCache.delete(matchId);
+      this.publicAnalysisCache.delete(matchId);
+    } else {
+      this.matchCache.clear();
+      this.publicAnalysisCache.clear();
+    }
   }
 
   ensureDir() {
@@ -666,10 +802,12 @@ export class ReplayStore {
       const index = this.readIndex().filter((item) => item.matchId !== replay.matchId);
       index.unshift(summary);
 
-      // Enforce bounded disk retention
+      // Enforce bounded disk retention (and evict dropped matches from in-memory caches)
       while (index.length > this.maxReplays) {
         const dropped = index.pop();
         if (dropped && isValidMatchId(dropped.matchId)) {
+          this.matchCache.delete(dropped.matchId);
+          this.publicAnalysisCache.delete(dropped.matchId);
           const droppedPath = resolveSafeReplayPath(this.baseDir, `${dropped.matchId}.json`);
           if (droppedPath && fs.existsSync(droppedPath)) {
             try {
@@ -687,6 +825,7 @@ export class ReplayStore {
       }
     });
 
+    this.invalidateCaches(replay.matchId);
     return summary;
   }
 
@@ -699,16 +838,81 @@ export class ReplayStore {
     return items.slice(0, cleanLimit);
   }
 
+  async listMatchesAsync({ limit = 30, mode = null } = {}) {
+    const cleanLimit = Math.min(100, Math.max(1, Number(limit) || 30));
+    if (!this.indexCache) {
+      const indexPath = this.getIndexPath();
+      if (!indexPath) {
+        this.indexCache = [];
+      } else {
+        try {
+          const raw = await fs.promises.readFile(indexPath, 'utf8');
+          const parsed = JSON.parse(raw);
+          this.indexCache = Array.isArray(parsed) ? parsed : [];
+        } catch {
+          this.indexCache = [];
+        }
+      }
+    }
+    let items = this.indexCache;
+    if (mode && typeof mode === 'string') {
+      items = items.filter((m) => m.mode === mode);
+    }
+    return items.slice(0, cleanLimit);
+  }
+
   getMatch(matchId) {
     if (!isValidMatchId(matchId)) return null;
+    if (this.matchCache.has(matchId)) {
+      const hit = this.matchCache.get(matchId);
+      this.setCached(this.matchCache, matchId, hit);
+      return hit;
+    }
     const targetPath = resolveSafeReplayPath(this.baseDir, `${matchId}.json`);
     if (!targetPath || !fs.existsSync(targetPath)) return null;
     try {
       const raw = fs.readFileSync(targetPath, 'utf8');
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      this.setCached(this.matchCache, matchId, parsed);
+      return parsed;
     } catch {
       return null;
     }
+  }
+
+  async getMatchAsync(matchId) {
+    if (!isValidMatchId(matchId)) return null;
+    if (this.matchCache.has(matchId)) {
+      const hit = this.matchCache.get(matchId);
+      this.setCached(this.matchCache, matchId, hit);
+      return hit;
+    }
+    const targetPath = resolveSafeReplayPath(this.baseDir, `${matchId}.json`);
+    if (!targetPath) return null;
+    try {
+      const raw = await fs.promises.readFile(targetPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      this.setCached(this.matchCache, matchId, parsed);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  async getPublicMatchAnalysisAsync(matchId) {
+    if (!isValidMatchId(matchId)) return null;
+    if (this.publicAnalysisCache.has(matchId)) {
+      const hit = this.publicAnalysisCache.get(matchId);
+      this.setCached(this.publicAnalysisCache, matchId, hit);
+      return hit;
+    }
+    const raw = await this.getMatchAsync(matchId);
+    if (!raw) return null;
+    const analysis = analyzeMatchReplay(sanitizeReplayForPublic(raw));
+    if (analysis) {
+      this.setCached(this.publicAnalysisCache, matchId, analysis);
+    }
+    return analysis;
   }
 
   deleteMatch(matchId) {
@@ -724,6 +928,7 @@ export class ReplayStore {
       if (indexPath) {
         this.writeFileAtomic(indexPath, index);
       }
+      this.invalidateCaches(matchId);
       return true;
     });
   }

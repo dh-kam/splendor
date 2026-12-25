@@ -84,9 +84,21 @@ test('createLocalGameSocket runs full Solo PvE sandbox lifecycle and AI turns wi
     assert.equal(restarted.turnSequence, 1);
     assert.equal(restarted.players[0].gems.white, 0);
 
-    // Backend-only party creation emits friendly Korean guidance toast instead of hanging
-    sock.emit('create-party-room', { playerId: 'human_1', name: '호스트' });
+    // Backend-only party & agent room creation emit friendly guidance and return ok:false ack (preventing UI soft-lock)
+    let partyAck = null;
+    sock.emit('create-party-room', { playerId: 'human_1', name: '호스트' }, (res) => {
+      partyAck = res;
+    });
+    assert.equal(partyAck?.ok, false);
+    assert.equal(partyAck?.reason, 'static-mode');
     assert.ok(errors.some((m) => m.includes('GitHub Pages')));
+
+    let agentAck = null;
+    sock.emit('create-agent-room', { playerId: 'human_1', name: '호스트' }, (res) => {
+      agentAck = res;
+    });
+    assert.equal(agentAck?.ok, false);
+    assert.equal(agentAck?.reason, 'static-mode');
   } finally {
     sock.destroy();
   }

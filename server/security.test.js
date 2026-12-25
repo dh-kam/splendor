@@ -48,11 +48,12 @@ test('End-to-end Socket.IO & HTTP adversarial security suite', async () => {
 
   const sockets = [];
   try {
-    // 1. HTTP security headers & /api/* JSON 404
+    // 1. HTTP security headers (including CSP in production) & /api/* JSON 404
     const api404 = await fetch(`${baseUrl}/api/nonexistent-endpoint`);
     assert.equal(api404.status, 404);
     assert.equal(api404.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(api404.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.ok(api404.headers.get('content-security-policy')?.includes("default-src 'self'"));
     assert.equal(api404.headers.get('x-powered-by'), null);
     const body404 = await api404.json();
     assert.equal(body404.ok, false);
@@ -254,6 +255,89 @@ test('End-to-end Socket.IO & HTTP adversarial security suite', async () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
     });
     assert.equal(spoofedMcpRes.status, 403);
+
+    // 15. PvE sandbox sessionToken anti-hijack, AI hidden reserve masking, and /api/replays ID sanitization
+    const pveOwner = await connectClient();
+    const pveOwnerReconnect = await connectClient();
+    const pveAttacker = await connectClient();
+    sockets.push(pveOwner, pveOwnerReconnect, pveAttacker);
+
+    const pveAck = await emitWithAck(pveOwner, 'start-sandbox', {
+      roomId: 'sec_pve_hijack_room',
+      mode: 'pve',
+      count: 3,
+      playerId: 'p_victim_999',
+      playerName: '피해자 상인',
+    });
+    assert.equal(pveAck.ok, true);
+    assert.ok(pveAck.sessionToken, 'Sandbox must issue an opaque sessionToken');
+
+    // Verify AI reserved cards are masked in PvE state-update while human reserved cards are visible
+    const pveRoom = srv.roomManager.getRoom('sandbox:sec_pve_hijack_room');
+    pveRoom.game.players[1].reserved.push({ id: 'secret_ai_card', level: 3, color: 'red', points: 5, cost: { white: 7 } });
+    pveRoom.game.players[0].reserved.push({ id: 'my_own_card', level: 2, color: 'blue', points: 2, cost: { red: 5 } });
+    const maskedPvePromise = waitForEvent(pveOwner, 'state-update');
+    pveOwner.emit('register-sandbox', {
+      roomId: 'sec_pve_hijack_room',
+      playerId: 'p_victim_999',
+      sessionToken: pveAck.sessionToken,
+    });
+    const maskedPve = await maskedPvePromise;
+    assert.equal(maskedPve.players[0].reserved[0].id, 'my_own_card');
+    assert.equal(maskedPve.players[1].reserved[0].id, 'secret');
+
+    // Attacker with leaked roomId + playerId (but NO sessionToken) MUST BE BLOCKED from register-sandbox & pause
+    const hijackMissing = waitForEvent(pveAttacker, 'sandbox-session-missing');
+    pveAttacker.emit('register-sandbox', { roomId: 'sec_pve_hijack_room', playerId: 'p_victim_999' });
+    await hijackMissing;
+
+    const hijackPause = await emitWithAck(pveAttacker, 'set-turn-clock-pause', {
+      roomId: 'sec_pve_hijack_room',
+      playerId: 'p_victim_999',
+      paused: true,
+    });
+    assert.equal(hijackPause.ok, false);
+
+    // Legitimate owner reconnecting on a fresh socket WITH sessionToken succeeds!
+    const legitReattach = waitForEvent(pveOwnerReconnect, 'state-update');
+    pveOwnerReconnect.emit('register-sandbox', {
+      roomId: 'sec_pve_hijack_room',
+      playerId: 'p_victim_999',
+      sessionToken: pveAck.sessionToken,
+    });
+    const reattachedState = await legitReattach;
+    assert.equal(reattachedState.roomId, 'sandbox:sec_pve_hijack_room');
+
+    // Finish match & persist replay -> verify /api/replays strips sandbox roomId and raw persistent playerId
+    pveRoom.game.status = 'finished';
+    pveRoom.game.winner = pveRoom.game.players[0];
+    pveRoom.game.winners = [pveRoom.game.players[0]];
+    srv.replayStore.saveMatch({
+      ...pveRoom.matchRecorder,
+      finishedAt: new Date().toISOString(),
+      winner: { id: 'p_victim_999', name: '피해자 상인', points: 15, cardCount: 9 },
+      finalStandings: [{ rank: 1, id: 'p_victim_999', name: '피해자 상인', seatType: 'human', points: 15, cardCount: 9 }],
+    });
+    const replayId = pveRoom.matchRecorder.matchId;
+
+    const replayListRes = await fetch(`${baseUrl}/api/replays`);
+    const replayListJson = await replayListRes.json();
+    const listed = replayListJson.replays.find((r) => r.matchId === replayId);
+    assert.ok(listed);
+    assert.equal(listed.roomCode, null);
+    assert.ok(!JSON.stringify(listed).includes('p_victim_999'), 'Listing must not leak persistent playerId');
+
+    const replayDetailRes = await fetch(`${baseUrl}/api/replays/${replayId}`);
+    const replayDetailJson = await replayDetailRes.json();
+    assert.equal(replayDetailJson.replay.roomId, null, 'Public replay must strip sandbox roomId');
+    assert.ok(
+      !JSON.stringify(replayDetailJson.replay).includes('p_victim_999'),
+      'Public replay must anonymize persistent playerId'
+    );
+    assert.ok(
+      !JSON.stringify(replayDetailJson.replay).includes('sec_pve_hijack_room'),
+      'Public replay must not leak sandboxRoomId'
+    );
   } finally {
     for (const s of sockets) s.disconnect();
     await srv.close();

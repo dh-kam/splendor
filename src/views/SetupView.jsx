@@ -210,8 +210,8 @@ export function SetupView({
       <AudioControlStrip
         variant="setup"
         audio={audio}
-        onOpenAgentSettings={() => setShowAgentSettings(true)}
-        verifiedGeminiCount={verifiedGeminiProfiles.length}
+        onOpenAgentSettings={staticMode ? undefined : () => setShowAgentSettings(true)}
+        verifiedGeminiCount={staticMode ? 0 : verifiedGeminiProfiles.length}
         onOpenReplayArchive={onOpenReplayArchive}
       />
 
@@ -506,8 +506,8 @@ export function SetupView({
                 assignedProfileId={seatProfileMap[`${modeKey}:${idx}`] || 'builtin-guild'}
                 verifiedProfiles={assignableSandboxProfiles}
                 hasVerifiedGemini={hasVerifiedGemini}
-                onAssignProfile={onAssignSeatProfile}
-                onOpenAgentSettings={() => setShowAgentSettings(true)}
+                onAssignProfile={staticMode ? undefined : onAssignSeatProfile}
+                onOpenAgentSettings={staticMode ? undefined : () => setShowAgentSettings(true)}
               />
             ))}
 
@@ -524,8 +524,8 @@ export function SetupView({
                 assignedProfileId={seatProfileMap[`${modeKey}:3`] || 'builtin-guild'}
                 verifiedProfiles={assignableSandboxProfiles}
                 hasVerifiedGemini={hasVerifiedGemini}
-                onAssignProfile={onAssignSeatProfile}
-                onOpenAgentSettings={() => setShowAgentSettings(true)}
+                onAssignProfile={staticMode ? undefined : onAssignSeatProfile}
+                onOpenAgentSettings={staticMode ? undefined : () => setShowAgentSettings(true)}
               />
             ) : (
               <button
@@ -627,7 +627,7 @@ export function SetupView({
         />
       )}
 
-      {showAgentSettings && (
+      {!staticMode && showAgentSettings && (
         <AgentSettingsModal
           apiOrigin={serverOrigin}
           registry={agentRegistry}

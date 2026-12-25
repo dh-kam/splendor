@@ -104,3 +104,19 @@ test('reconstructReplayFrame matches live server commentary schema (turnSequence
   const step4 = reconstructReplayFrame(sample, 4);
   assert.equal(step4.relevantCommentary?.id, 'cmt_live_ts');
 });
+
+test('reconstructReplayFrame marks gemini-agent seats as AI for proper portrait rendering', () => {
+  const replay = {
+    matchId: 'gemini_portrait_test',
+    initialPlayers: [
+      { seatIndex: 0, id: 'seat_1', name: '베네치아 상인', seatType: 'human' },
+      { seatIndex: 1, id: 'seat_2', name: 'Gemini 전략가', seatType: 'gemini-agent' },
+    ],
+    initialBoard: { gems: {}, nobles: [], board: { 1: [], 2: [], 3: [] }, deckCounts: { 1: 0, 2: 0, 3: 0 } },
+    turns: [],
+    commentary: [],
+  };
+  const frame = reconstructReplayFrame(replay, 0);
+  assert.equal(frame.players[0].isAi, false);
+  assert.equal(frame.players[1].isAi, true);
+});

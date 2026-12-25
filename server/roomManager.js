@@ -5,6 +5,7 @@ import { createMatchRecorder } from './replayStore.js';
 export const LOCAL_ROOM_ID = 'local-table';
 export const MAX_PARTY_PLAYERS = 4;
 export const MAX_ROOMS = 200;
+export const MAX_GEMINI_ROOMS = 10;
 export const MAX_WAITERS_PER_ROOM = 16;
 const PLAYER_ID_RE = /^[a-zA-Z0-9_-]{2,48}$/;
 const SANDBOX_ID_RE = /^[a-zA-Z0-9_:-]{2,64}$/;
@@ -157,10 +158,29 @@ export class RoomManager {
         leftToSetup: false,
         closed: false,
         lastActivityAt: Date.now(),
+        lastHumanActivityAt: Date.now(),
       };
       this.rooms.set(roomId, room);
     }
     return room;
+  }
+
+  touchHumanActivity(room) {
+    if (!room) return;
+    const now = Date.now();
+    room.lastHumanActivityAt = now;
+    room.lastActivityAt = now;
+  }
+
+  countActiveGeminiRooms(excludeRoomId = null) {
+    let count = 0;
+    for (const [id, room] of this.rooms.entries()) {
+      if (id === excludeRoomId || room.closed) continue;
+      if (room.game?.players?.some((p) => p.seatType === 'gemini-agent')) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   issueSessionToken(room, playerId) {
@@ -470,6 +490,14 @@ export class RoomManager {
           customDirective: sanitizeDisplayText(seat.customDirective, 180) || '',
         });
       }
+    }
+
+    if (resolvedGeminiProfiles.size > 0 && this.countActiveGeminiRooms() >= MAX_GEMINI_ROOMS) {
+      return {
+        ok: false,
+        reason: 'gemini-room-limit',
+        message: '동시 진행 가능한 Gemini AI 대전 방 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
+      };
     }
 
     const room = this.ensureRoom(roomId, 'party', {
@@ -919,6 +947,7 @@ export class RoomManager {
       playerId = null,
       playerName = '',
       socketId = null,
+      sessionToken = null,
       seatAssignments = null,
       agentRegistry = null,
       trigger = 'new-match-from-lobby',
@@ -926,22 +955,37 @@ export class RoomManager {
     } = {}
   ) {
     if (!roomId) {
-      return { room: null, reset: false, reason: 'invalid-room-id' };
+      return { room: null, reset: false, reason: 'invalid-room-id', sessionToken: null };
     }
     const existing = this.getRoom(roomId);
     if (!existing && this.rooms.size >= this.maxRooms) {
-      return { room: null, reset: false, reason: 'server-room-limit' };
+      return { room: null, reset: false, reason: 'server-room-limit', sessionToken: null };
     }
-    // Enforce sandbox room ownership for BOTH pve (ownerPlayerId) and spec (ownerPlayerId / ownerSocketId)
+    // Enforce sandbox room ownership (socket/token + ownerPlayerId) so leaked roomId/playerId cannot hijack a live room
     if (existing && existing.kind === 'sandbox') {
+      const sameOwnerSocket = Boolean(socketId && existing.ownerSocketId && existing.ownerSocketId === socketId);
+      const hasIssuedToken = existing.sessionTokens.has(existing.id);
+      const tokenValid = !hasIssuedToken || this.verifySessionToken(existing, existing.id, sessionToken);
       if (existing.ownerPlayerId) {
         if (!playerId || existing.ownerPlayerId !== playerId) {
-          return { room: null, reset: false, reason: 'sandbox-ownership-mismatch' };
+          return { room: null, reset: false, reason: 'sandbox-ownership-mismatch', sessionToken: null };
         }
-      } else if (existing.ownerSocketId && socketId && existing.ownerSocketId !== socketId) {
-        return { room: null, reset: false, reason: 'sandbox-ownership-mismatch' };
+        if (socketId && !sameOwnerSocket && !tokenValid) {
+          return { room: null, reset: false, reason: 'sandbox-ownership-mismatch', sessionToken: null };
+        }
+      } else if (existing.ownerSocketId && socketId && !sameOwnerSocket && !tokenValid) {
+        return { room: null, reset: false, reason: 'sandbox-ownership-mismatch', sessionToken: null };
       }
     }
+
+    const wantsGemini =
+      Array.isArray(seatAssignments) &&
+      seatAssignments.some((s) => s?.seatType === 'gemini-agent') &&
+      Boolean(agentRegistry);
+    if (wantsGemini && this.countActiveGeminiRooms(existing?.id || null) >= MAX_GEMINI_ROOMS) {
+      return { room: null, reset: false, reason: 'gemini-room-limit', sessionToken: null };
+    }
+
     const guard = canResetRoom(existing, { trigger, explicitConfirm });
     if (!guard.allowed && existing) {
       if (playerId && existing.game.players.some((p) => p.id === playerId)) {
@@ -949,8 +993,13 @@ export class RoomManager {
         existing.sessions.set(playerId, { name: p.name, socketId });
       }
       if (socketId) existing.ownerSocketId = socketId;
-      existing.lastActivityAt = Date.now();
-      return { room: existing, reset: false, reason: guard.reason };
+      this.touchHumanActivity(existing);
+      return {
+        room: existing,
+        reset: false,
+        reason: guard.reason,
+        sessionToken: existing.sessionTokens.get(existing.id) || null,
+      };
     }
 
     const room = this.ensureRoom(roomId, 'sandbox');
@@ -962,7 +1011,7 @@ export class RoomManager {
     room.mode = mode === 'spec' ? 'spec' : 'pve';
     room.leftToSetup = false;
     room.sessions.clear();
-    room.lastActivityAt = Date.now();
+    this.touchHumanActivity(room);
 
     const totalPlayers = count === 4 ? 4 : 3;
     const validHumanId = playerId && isValidPlayerId(playerId) ? playerId : null;
@@ -1024,7 +1073,9 @@ export class RoomManager {
     room.commentary = [];
     room.lastSavedMatchId = null;
     room.matchRecorder = createMatchRecorder(room);
-    return { room, reset: true, reason: guard.reason };
+    const issuedSandboxToken =
+      room.sessionTokens.get(room.id) || this.issueSessionToken(room, room.id);
+    return { room, reset: true, reason: guard.reason, sessionToken: issuedSandboxToken };
   }
 
   /**
@@ -1082,7 +1133,11 @@ export class RoomManager {
       if (room.kind !== 'sandbox' && room.kind !== 'party') continue;
       if (activeRoomIds.has(roomId)) continue;
       const threshold = room.kind === 'party' ? maxPartyIdleMs : maxIdleMs;
-      if (now - room.lastActivityAt > threshold) {
+      const lastActive =
+        typeof room.lastHumanActivityAt === 'number'
+          ? Math.min(room.lastActivityAt, room.lastHumanActivityAt)
+          : room.lastActivityAt;
+      if (now - lastActive > threshold) {
         this.closeRoom(room);
       }
     }

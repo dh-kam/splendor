@@ -842,7 +842,34 @@ test('MCP hardening: private friend party rooms block anonymous reads, reserved 
     assert.equal(feedData.wakeReason, 'turn-advanced');
     assert.ok(feedData.state.turnSequence > seqBefore);
 
-    // 4. router.close() tears down active sessions cleanly
+    // 4. In production without MCP_CREATE_ROOM_TOKEN, create_agent_room must reject unauthenticated room creation
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevCreateTok = process.env.MCP_CREATE_ROOM_TOKEN;
+    process.env.NODE_ENV = 'production';
+    delete process.env.MCP_CREATE_ROOM_TOKEN;
+    try {
+      const blockedCreate = parseToolJson(
+        await mcpRpc(
+          baseUrl,
+          {
+            jsonrpc: '2.0',
+            id: 6,
+            method: 'tools/call',
+            params: { name: 'create_agent_room', arguments: {} },
+          },
+          { sessionId: sid }
+        )
+      );
+      assert.equal(blockedCreate.ok, false);
+      assert.equal(blockedCreate.error, 'unauthorized');
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevCreateTok === undefined) delete process.env.MCP_CREATE_ROOM_TOKEN;
+      else process.env.MCP_CREATE_ROOM_TOKEN = prevCreateTok;
+    }
+
+    // 5. router.close() tears down active sessions cleanly
     mcpRouter.close();
     assert.equal(mcpRouter.activeSessionCount(), 0);
   } finally {

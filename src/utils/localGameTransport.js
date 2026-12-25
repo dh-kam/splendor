@@ -199,7 +199,10 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
         seatType: p.seatType || (p.isAi ? 'builtin-ai' : 'human'),
         agentMeta: p.agentMeta || null,
         aiActive: p.aiActive,
-        reserved: p.reserved.map((c) => ({ ...c, cost: { ...(c.cost || {}) } })),
+        reserved:
+          room.mode === 'spec' || !p.isAi
+            ? p.reserved.map((c) => ({ ...c, cost: { ...(c.cost || {}) } }))
+            : p.reserved.map((c) => ({ id: 'secret', level: c.level, color: 'secret' })),
         reservedCount: p.reserved.length,
         cardCount: p.cards.length,
       })),
@@ -529,6 +532,9 @@ export function createLocalGameSocket({ aiDelayMs = 1350 } = {}) {
       switch (eventName) {
         case 'start-sandbox':
           createSandbox(payload);
+          if (typeof ack === 'function') {
+            ack({ ok: true, roomId: room?.id || null, sessionToken: null });
+          }
           break;
         case 'register-sandbox':
           if (room?.game && room.game.status !== 'lobby') {

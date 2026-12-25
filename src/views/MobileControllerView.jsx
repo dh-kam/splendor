@@ -61,6 +61,7 @@ export function MobileControllerView({
   onConfirmGems,
   onBuyCard,
   onReserveCard,
+  onInspectCard,
   onAdjustReturnColor,
   onSubmitGemReturn,
   onRestartEndOfGame,
@@ -394,7 +395,14 @@ export function MobileControllerView({
                         card={card}
                         affordable={canAffordCard(joinedMe, card)}
                         interactive={mobileIsMyTurn}
-                        onClick={mobileIsMyTurn ? () => setInspectCard({ card, fromReserved: false }) : undefined}
+                        onClick={
+                          mobileIsMyTurn
+                            ? () =>
+                                onInspectCard
+                                  ? onInspectCard(card, false)
+                                  : setInspectCard({ card, fromReserved: false })
+                            : undefined
+                        }
                       />
                     ))}
                   </div>
@@ -415,7 +423,14 @@ export function MobileControllerView({
                       card={card}
                       affordable={canAffordCard(joinedMe, card)}
                       interactive={mobileIsMyTurn}
-                      onClick={mobileIsMyTurn ? () => setInspectCard({ card, fromReserved: true }) : undefined}
+                      onClick={
+                        mobileIsMyTurn
+                          ? () =>
+                              onInspectCard
+                                ? onInspectCard(card, true)
+                                : setInspectCard({ card, fromReserved: true })
+                          : undefined
+                      }
                     />
                   ))}
                 </div>

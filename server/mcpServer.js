@@ -20,7 +20,7 @@ import {
   buildRoleScopedState,
   buildBroadcastHighlights,
 } from './legalActions.js';
-import { analyzeMatchReplay, isValidMatchId } from './replayStore.js';
+import { analyzeMatchReplay, isValidMatchId, sanitizeReplayForPublic, sanitizeReplaySummary } from './replayStore.js';
 import { normalizeRoomCode, constantTimeTokenEqual } from './roomManager.js';
 
 const requestContextStorage = new AsyncLocalStorage();
@@ -393,7 +393,11 @@ export function createSplendorMcpServer({
         {
           uri: uri.href,
           mimeType: 'application/json',
-          text: JSON.stringify({ replays: replayStore.listMatches({ limit: 50 }) }, null, 2),
+          text: JSON.stringify(
+            { replays: replayStore.listMatches({ limit: 50 }).map(sanitizeReplaySummary) },
+            null,
+            2
+          ),
         },
       ],
     })
@@ -409,7 +413,8 @@ export function createSplendorMcpServer({
     },
     async (uri, { matchId }) => {
       const id = String(matchId);
-      const replay = isValidMatchId(id) ? replayStore.getMatch(id) : null;
+      const rawReplay = isValidMatchId(id) ? await replayStore.getMatchAsync(id) : null;
+      const replay = rawReplay ? sanitizeReplayForPublic(rawReplay) : null;
       return {
         contents: [
           {
@@ -432,8 +437,10 @@ export function createSplendorMcpServer({
     },
     async (uri, { matchId }) => {
       const id = String(matchId);
-      const replay = isValidMatchId(id) ? replayStore.getMatch(id) : null;
-      const analysis = replay ? analyzeMatchReplay(replay) : { error: 'replay-not-found', matchId: id };
+      const rawReplay = isValidMatchId(id) ? await replayStore.getMatchAsync(id) : null;
+      const analysis = rawReplay
+        ? analyzeMatchReplay(sanitizeReplayForPublic(rawReplay))
+        : { error: 'replay-not-found', matchId: id };
       return {
         contents: [
           {
@@ -499,6 +506,11 @@ export function createSplendorMcpServer({
         if (!provided || !constantTimeTokenEqual(provided, requiredAdminToken)) {
           return toolError('unauthorized', 'Valid admin token is required to create MCP agent rooms.');
         }
+      } else if (process.env.NODE_ENV === 'production') {
+        return toolError(
+          'unauthorized',
+          'MCP_CREATE_ROOM_TOKEN must be configured in production to create rooms via /mcp.'
+        );
       }
       const created = roomManager.createAgentRoom({
         seats,
@@ -994,7 +1006,7 @@ export function createSplendorMcpServer({
       },
     },
     async ({ limit, mode }) => {
-      const replays = replayStore.listMatches({ limit, mode });
+      const replays = (await replayStore.listMatchesAsync({ limit, mode })).map(sanitizeReplaySummary);
       return jsonText({ ok: true, count: replays.length, replays });
     }
   );
@@ -1013,10 +1025,11 @@ export function createSplendorMcpServer({
       if (!isValidMatchId(matchId)) {
         return toolError('invalid-match-id', 'Match ID format is invalid.');
       }
-      const replay = replayStore.getMatch(matchId);
-      if (!replay) {
+      const rawReplay = await replayStore.getMatchAsync(matchId);
+      if (!rawReplay) {
         return toolError('replay-not-found', `Replay '${matchId}' not found.`);
       }
+      const replay = sanitizeReplayForPublic(rawReplay);
       let turns = replay.turns || [];
       if (fromTurn !== undefined || toTurn !== undefined) {
         const start = fromTurn || 1;
@@ -1047,11 +1060,11 @@ export function createSplendorMcpServer({
       if (!isValidMatchId(matchId)) {
         return toolError('invalid-match-id', 'Match ID format is invalid.');
       }
-      const replay = replayStore.getMatch(matchId);
-      if (!replay) {
+      const rawReplay = await replayStore.getMatchAsync(matchId);
+      if (!rawReplay) {
         return toolError('replay-not-found', `Replay '${matchId}' not found.`);
       }
-      const analysis = analyzeMatchReplay(replay);
+      const analysis = analyzeMatchReplay(sanitizeReplayForPublic(rawReplay));
       return jsonText({ ok: true, analysis });
     }
   );

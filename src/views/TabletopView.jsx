@@ -111,8 +111,23 @@ export function TabletopView({
   if (!gameState) {
     return (
       <main className="setup-stage">
+        {toastMsg && (
+          <div className="steam-toast" role="alert">
+            {toastMsg}
+          </div>
+        )}
         <SplendorEmblem />
         <p style={{ color: 'var(--ink-secondary)' }}>르네상스 보석 테이블을 준비하는 중...</p>
+        {!isCastReceiver && typeof onReturnHomeFromTabletop === 'function' && (
+          <button
+            type="button"
+            className="btn-gilded-secondary"
+            style={{ marginTop: '12px' }}
+            onClick={onReturnHomeFromTabletop}
+          >
+            설정 화면으로 돌아가기
+          </button>
+        )}
       </main>
     );
   }

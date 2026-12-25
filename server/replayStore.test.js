@@ -13,6 +13,7 @@ import {
   recordTurnAction,
   finalizeMatchRecord,
   analyzeMatchReplay,
+  sanitizeReplayForPublic,
 } from './replayStore.js';
 
 function makeTempDir() {
@@ -174,4 +175,62 @@ test('recordTurnAction keeps roundNumber aligned when return-gems micro-steps oc
   const r3 = game.reserveCard('p1', null, 1);
   const t3 = recordTurnAction(recorder, game, pre3, { actorId: 'p1', action: r3.action });
   assert.equal(t3.roundNumber, 2);
+});
+
+test('ReplayStore async methods cache reads and sanitizeReplayForPublic anonymizes IDs while preserving analysis', async () => {
+  const base = makeTempDir();
+  try {
+    const store = new ReplayStore(base);
+    const replay = {
+      schemaVersion: 1,
+      matchId: 'match_async_san_1',
+      roomId: 'sandbox:sb_secret_tab',
+      roomCode: 'PRIV99',
+      mode: 'party',
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      initialPlayers: [
+        { seatIndex: 0, id: 'p_real_user', name: 'Alice', seatType: 'human' },
+        { seatIndex: 1, id: 'gemini_1', name: 'Gemini', seatType: 'gemini-agent', agentMeta: { model: 'gemini-4-hydrogen', customDirective: 'secret-prompt' } },
+      ],
+      finalStandings: [
+        { rank: 1, id: 'p_real_user', name: 'Alice', seatType: 'human', points: 15, cardCount: 8 },
+      ],
+      winner: { id: 'p_real_user', name: 'Alice', points: 15, cardCount: 8 },
+      turns: [
+        {
+          turnNumber: 1,
+          roundNumber: 1,
+          actorId: 'p_real_user',
+          actorName: 'Alice',
+          action: { type: 'take-gems', colors: ['white', 'blue', 'green'] },
+          preActor: { id: 'p_real_user', points: 0 },
+          postActor: { id: 'p_real_user', points: 0 },
+          standingsSnapshot: [{ id: 'p_real_user', name: 'Alice', points: 0, cardCount: 0, totalGems: 3 }],
+        },
+      ],
+      commentary: [],
+    };
+
+    store.saveMatch(replay);
+    const list = await store.listMatchesAsync();
+    assert.equal(list.length, 1);
+
+    const loaded = await store.getMatchAsync('match_async_san_1');
+    assert.equal(loaded.matchId, 'match_async_san_1');
+
+    const sanitized = sanitizeReplayForPublic(loaded);
+    assert.equal(sanitized.roomId, null);
+    assert.equal(sanitized.roomCode, null);
+    assert.equal(sanitized.initialPlayers[0].id, 'seat_1');
+    assert.equal(sanitized.turns[0].actorId, 'seat_1');
+    assert.equal(sanitized.initialPlayers[1].agentMeta.customDirective, undefined);
+
+    const analysis1 = await store.getPublicMatchAnalysisAsync('match_async_san_1');
+    const analysis2 = await store.getPublicMatchAnalysisAsync('match_async_san_1');
+    assert.equal(analysis1, analysis2, 'Second call should hit in-memory analysis cache');
+    assert.equal(analysis1.playerStats[0].id, 'seat_1');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

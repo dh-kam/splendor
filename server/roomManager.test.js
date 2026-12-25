@@ -96,26 +96,41 @@ test('active match blocks unauthorized start-sandbox & restart-game resets, pres
   const manager = new RoomManager();
   const roomId = manager.resolveSandboxRoomId('tab_guard', 'p_guard');
 
-  const { room } = manager.createOrResetSandboxRoom(roomId, {
+  const { room, sessionToken } = manager.createOrResetSandboxRoom(roomId, {
     mode: 'pve',
     count: 3,
     playerId: 'p_guard',
     playerName: '베네치아 상인',
     socketId: 'sock_1',
   });
+  assert.ok(sessionToken);
 
   assert.equal(room.game.takeThreeGems('p_guard', ['white', 'blue', 'green']).success, true);
   const boardSnapshot = [1, 2, 3].map((t) => room.game.board[t].map((c) => c.id));
   const gemsSnapshot = { ...room.game.gems };
   const seqSnapshot = room.game.turnSequence;
 
-  // Duplicate start-sandbox while playing without leaving to setup -> MUST BE BLOCKED
+  // Attacker on another socket with leaked roomId+playerId but no sessionToken -> MUST BE REJECTED
+  const hijackAttempt = manager.createOrResetSandboxRoom(roomId, {
+    mode: 'pve',
+    count: 3,
+    playerId: 'p_guard',
+    playerName: 'Hijacker',
+    socketId: 'sock_evil',
+    trigger: 'explicit-user-restart',
+    explicitConfirm: true,
+  });
+  assert.equal(hijackAttempt.room, null);
+  assert.equal(hijackAttempt.reason, 'sandbox-ownership-mismatch');
+
+  // Duplicate start-sandbox while playing without leaving to setup (valid sessionToken) -> MUST BE BLOCKED
   const dupStart = manager.createOrResetSandboxRoom(roomId, {
     mode: 'pve',
     count: 3,
     playerId: 'p_guard',
     playerName: '베네치아 상인',
     socketId: 'sock_2',
+    sessionToken,
     trigger: 'new-match-from-lobby',
   });
   assert.equal(dupStart.reset, false);
@@ -141,7 +156,7 @@ test('active match blocks unauthorized start-sandbox & restart-game resets, pres
   assert.equal(room.game.status, 'playing');
   assert.equal(room.game.turnSequence, 1);
 
-  // Explicit leave-to-setup also authorizes starting a fresh match from setup screen
+  // Explicit leave-to-setup also authorizes starting a fresh match from setup screen (with valid sessionToken)
   manager.markLeftToSetup(room);
   const freshStart = manager.createOrResetSandboxRoom(roomId, {
     mode: 'pve',
@@ -149,6 +164,7 @@ test('active match blocks unauthorized start-sandbox & restart-game resets, pres
     playerId: 'p_guard',
     playerName: '베네치아 상인',
     socketId: 'sock_3',
+    sessionToken,
     trigger: 'new-match-from-lobby',
   });
   assert.equal(freshStart.reset, true);

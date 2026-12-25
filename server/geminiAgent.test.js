@@ -9,6 +9,7 @@ import { computeLegalActions } from './legalActions.js';
 import { createSplendorServer } from './index.js';
 import {
   AgentRegistry,
+  resolveAllowedGeminiModels,
   buildIndexedActionMenu,
   buildSplendorAgentPrompt,
   executeAgentActionItem,
@@ -248,6 +249,220 @@ test('Server /api/agents/* endpoints verify, manage profiles, gate seats, and ex
     assert.ok(!delData.profiles.some((p) => p.id === createdProfData.profile.id));
   } finally {
     client?.disconnect();
+    await srv.close();
+    fs.rmSync(tmpReplayDir, { recursive: true, force: true });
+  }
+});
+
+test('Gemini hardening: strict ready/actionIndex validation, CSRF/admin token/rate limit, no global downgrade DoS, and anti-deadlock fallback', async () => {
+  // 1. Strict JSON & ready:true check in verifyGeminiConnection
+  const badReady = await verifyGeminiConnection({
+    model: 'gemini-4-hydrogen',
+    client: { models: { generateContent: async () => ({ text: '{"ready": false}' }) } },
+  });
+  assert.equal(badReady.ok, false);
+  assert.equal(badReady.code, 'NOT_READY');
+
+  const nonJsonReady = await verifyGeminiConnection({
+    model: 'gemini-4-hydrogen',
+    client: { models: { generateContent: async () => ({ text: 'not-json' }) } },
+  });
+  assert.equal(nonJsonReady.ok, false);
+  assert.equal(nonJsonReady.code, 'INVALID_RESPONSE');
+
+  // 2. Strict actionIndex bounds in decideGeminiMove (never silently substitutes index 0)
+  const g = new SplendorGame();
+  g.addPlayer('g1', 'Gemini', { seatType: 'gemini-agent' });
+  g.addPlayer('g2', 'AI', { seatType: 'builtin-ai' });
+  g.start();
+  const oobDecision = await decideGeminiMove({
+    game: g,
+    playerId: 'g1',
+    profile: { model: 'gemini-4-hydrogen', persona: 'balanced' },
+    client: { models: { generateContent: async () => ({ text: '{"actionIndex": 999, "rationale": "bad"}' }) } },
+  });
+  assert.equal(oobDecision.ok, false);
+  assert.equal(oobDecision.code, 'INVALID_ACTION_INDEX');
+
+  // 3. Configurable GEMINI_MODELS override
+  const customModels = resolveAllowedGeminiModels('gemini-2.5-flash, gemini-2.5-pro');
+  assert.deepEqual(
+    customModels.map((m) => m.id),
+    ['gemini-2.5-flash', 'gemini-2.5-pro']
+  );
+
+  // 4. Server endpoint hardening: Origin CSRF block, AGENT_ADMIN_TOKEN, dedicated verify rate limit, no global downgrade on 429
+  const tmpReplayDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splendor-gemini-sec-'));
+  let failMode = false;
+  const mockClient = {
+    models: {
+      generateContent: async ({ contents }) => {
+        if (failMode) {
+          const err = new Error('RESOURCE_EXHAUSTED');
+          err.status = 429;
+          throw err;
+        }
+        if (String(contents).includes('readiness')) {
+          return { text: '{"ready": true}' };
+        }
+        return { text: '{"actionIndex": 0, "rationale": "ok"}' };
+      },
+    },
+  };
+
+  const srv = createSplendorServer({
+    port: 0,
+    nodeEnv: 'production',
+    replayDir: tmpReplayDir,
+    agentAdminToken: 'super-secret-admin-tok',
+    agentVerifyRateLimitPerMin: 2,
+    geminiClient: mockClient,
+    geminiTurnDelayMs: 20,
+  });
+
+  await new Promise((resolve) => srv.httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.httpServer.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let hostSock = null;
+
+  try {
+    // Cross-site Origin blocked with 403
+    const csrfRes = await fetch(`${baseUrl}/api/agents/profiles`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://evil-attacker.example',
+        authorization: 'Bearer super-secret-admin-tok',
+      },
+      body: JSON.stringify({ name: 'CSRF Bot' }),
+    });
+    assert.equal(csrfRes.status, 403);
+
+    // Missing admin token blocked with 401
+    const unauthRes = await fetch(`${baseUrl}/api/agents/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-4-hydrogen' }),
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // Authorized verify succeeds (count = 1)
+    const okVerify = await fetch(`${baseUrl}/api/agents/verify`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer super-secret-admin-tok',
+      },
+      body: JSON.stringify({ model: 'gemini-4-hydrogen' }),
+    });
+    assert.equal(okVerify.status, 200);
+    assert.equal(srv.agentRegistry.getProfile('gemini-balanced').verified, true);
+
+    // Subsequent transient 429 verify MUST NOT globally downgrade already-verified model (count = 2)
+    failMode = true;
+    const transientFail = await fetch(`${baseUrl}/api/agents/verify`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer super-secret-admin-tok',
+      },
+      body: JSON.stringify({ model: 'gemini-4-hydrogen' }),
+    });
+    assert.equal(transientFail.status, 429);
+    assert.equal(
+      srv.agentRegistry.getProfile('gemini-balanced').verified,
+      true,
+      'Transient 429 must not globally revoke already-verified model'
+    );
+
+    // 3rd verify in 1 minute hits dedicated verify rate limit (429)
+    const rateLimited = await fetch(`${baseUrl}/api/agents/verify`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer super-secret-admin-tok',
+      },
+      body: JSON.stringify({ model: 'gemini-4-hydrogen' }),
+    });
+    assert.equal(rateLimited.status, 429);
+
+    // 5. Unlimited-clock (agentTurnDurationMs: 0) Agent Room recovers from Gemini 429 instead of deadlocking!
+    hostSock = ioc(baseUrl, { transports: ['websocket'] });
+    await new Promise((resolve) => hostSock.once('connect', resolve));
+
+    const created = await new Promise((resolve) =>
+      hostSock.emit(
+        'create-agent-room',
+        {
+          playerId: 'host_u1',
+          name: '방장',
+          agentTurnDurationMs: 0,
+          seats: [
+            { seatType: 'gemini-agent', profileId: 'gemini-balanced', name: 'Gemini 무제한' },
+            { seatType: 'human', name: '방장', playerId: 'host_u1' },
+          ],
+        },
+        resolve
+      )
+    );
+    assert.equal(created.ok, true);
+
+    const recoveredTurn = new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Unlimited-clock Gemini room deadlocked on 429!')), 3000);
+      hostSock.on('state-update', (s) => {
+        if (s.status === 'playing' && s.turnSequence >= 2) {
+          clearTimeout(t);
+          resolve(s);
+        }
+      });
+    });
+
+    hostSock.emit('start-party-game', { roomCode: created.roomCode, hostToken: created.hostToken });
+    const afterRecovery = await recoveredTurn;
+    assert.equal(afterRecovery.turnSequence, 2);
+    assert.equal(afterRecovery.players[afterRecovery.currentPlayerIndex].id, 'host_u1');
+    // Verify customDirective is never leaked via state-update agentMeta
+    assert.equal(afterRecovery.players[0].agentMeta?.customDirective, undefined);
+
+    // 6. Unattended Gemini-only Agent Room pauses Gemini API calls once all observers disconnect
+    failMode = false;
+    let unattendedCalls = 0;
+    const origGenerate = mockClient.models.generateContent;
+    mockClient.models.generateContent = async (args) => {
+      unattendedCalls += 1;
+      return origGenerate(args);
+    };
+
+    const unattendedSock = ioc(baseUrl, { transports: ['websocket'] });
+    await new Promise((resolve) => unattendedSock.once('connect', resolve));
+    const aiRoom = await new Promise((resolve) =>
+      unattendedSock.emit(
+        'create-agent-room',
+        {
+          playerId: 'host_u2',
+          name: '방장2',
+          seats: [
+            { seatType: 'gemini-agent', profileId: 'gemini-balanced', name: 'Gemini A' },
+            { seatType: 'gemini-agent', profileId: 'gemini-noble', name: 'Gemini B' },
+          ],
+        },
+        resolve
+      )
+    );
+    assert.equal(aiRoom.ok, true);
+    unattendedSock.emit('start-party-game', { roomCode: aiRoom.roomCode, hostToken: aiRoom.hostToken });
+    // Immediately disconnect observer -> unattended Gemini calls must stop
+    unattendedSock.disconnect();
+    await new Promise((r) => setTimeout(r, 80));
+    const countAfterDisconnect = unattendedCalls;
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(
+      unattendedCalls,
+      countAfterDisconnect,
+      'Unattended Gemini-only party room must pause billable Gemini calls after observers disconnect'
+    );
+  } finally {
+    hostSock?.disconnect();
     await srv.close();
     fs.rmSync(tmpReplayDir, { recursive: true, force: true });
   }
